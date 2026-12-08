@@ -128,11 +128,16 @@ allocator has not handed the block to a new caller between frees.
 | Remote thread repeats the head of the cross-thread free list | Abort | Abort | Abort |
 | Other remote frees intervene before collection | Abort if the chain exceeds the page's live count | Same as default | Abort on collection |
 | Remote thread frees after a local free or after the owner collected the first remote free | Can miss | Can miss | Abort on collection |
-| Owner frees while the first remote free still awaits collection | Abort if the page empties | Abort | Abort on collection |
+| Owner frees while the first remote free is on the page's cross-thread list | Abort at span retirement if the chain is still pending | Abort | Abort on collection |
+| Owner frees while the first remote free is on the heap's delayed list (parked full page) | Can miss | Abort | Abort |
+| Same, cached large span | Abort when the owner drains delayed frees | Abort | Abort |
+| Same, huge block | Can miss | Abort | Can miss |
 
-If the allocator has already unmapped the block, a second free can fault
-before any check runs. Pass only null or a live pointer from this allocator
-to `free`. See the [threat model](docs/threat-model.md) and
+After a missed huge double free, a release build can hand out the address
+again. A debug build can panic when the drain finds the segment already
+unlinked. If the block has been unmapped, a second free can fault before
+any check runs. Pass only null or a live pointer from this allocator to
+`free`. See the [threat model](docs/threat-model.md) and
 [unsafe code inventory](crates/rs_alloc/UNSAFE.md).
 
 ## Bare metal and WebAssembly

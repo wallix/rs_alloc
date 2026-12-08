@@ -1,6 +1,6 @@
 [package]
 name = "rs_alloc"
-description = "Allocator core of the rs_alloc pure-Rust remake of mimalloc v2.4.5: segments, free-list-sharded pages, lock-free cross-thread frees, first-class heaps, arenas and a mi_*-compatible surface. Detects double frees. MIT."
+description = "Allocator core of the rs_alloc pure-Rust remake of mimalloc v2.4.5: segments, free-list-sharded pages, lock-free cross-thread frees, first-class heaps, arenas and a mi_*-compatible surface. See the repository README for double-free coverage. MIT."
 documentation = "https://docs.rs/rs_alloc"
 version.workspace = true
 edition.workspace = true
@@ -52,13 +52,14 @@ default = ["std"]
 # target-gated declaration, so it simply does not apply where the target section
 # does not match.
 std = ["dep:portable-atomic"]
-# Full invariant checking: list walks, canaries, double-free detection (our `dmi`).
+# Validate page and segment metadata (our `dmi`) and check for foreign pointers
+# on free. The dedicated double-free checks are in `secure` and `blockmap`.
 debug_checks = []
 # Feature-gated rdtsc path profiler (§7.5 of the plan). OFF = byte-identical build.
 profile = []
 # EXPERIMENTAL (2026-08-20): the free-list link BOUND without the encoding.
 #
-# `secure` costs a flat ~15 instructions per allocation, and almost all of that
+# `secure` costs ~15 instructions per allocation, and almost all of that
 # is the per-page keyed encode/decode plus key generation — not the bound
 # itself, which is two ALU ops on a value already in a register. This feature
 # isolates the bound so its cost can be measured on its own.

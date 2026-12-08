@@ -56,17 +56,48 @@ least every 12 months (next: 2027-08-19 or earlier per the audit cadence in
 | Threat | Instance here | Mitigation / status |
 |---|---|---|
 | **S**poofing | A recycled thread id impersonating a dead owner | Dying threads abandon segments (id → 0) before the TCB can be recycled; TLS storage is the thread's own block (`.tdata` image), so a recycled TCB cannot inherit a live heap pointer |
-| **T**ampering | T1: `free()` on a forged/foreign pointer — `page_of` trusts `slice_offset` read from the pointer's own 32 MiB window (upstream mimalloc parity) | Partial: `secure` feature encrypts free-list links (corruption detected on decode) and adds guard pages; double frees abort on both local and remote paths — the remote arm refuses a block that is already the `xthread_free` head at push time, and the owner's collect walk is bounded by `used`, so an interleaved remote double free (whose chain is cyclic) aborts on the first collect instead of hanging; until 2026-09-16 the remote check sat AFTER that walk and was unreachable for exactly that input (OH-rs_alloc-11); full pointer validation (segment-map membership on the free path) is a residual risk — R-001, and the reason `secure` exists for hostile-input services |
+| **T**ampering | T1: `free()` on a forged/foreign pointer — `page_of` trusts `slice_offset` read from the pointer's own 32 MiB window (upstream mimalloc parity) | `secure` checks decoded page links and offers guard pages (off by default). A forged pointer can still reach unvalidated metadata on free (R-001). All builds have gaps in double-free detection. See the [coverage table](../README.md#security-changes-in-300) and [T1 double-free checks](#t1-double-free-checks). |
 | | T2: free-list poisoning via a caller write primitive — the classic heap-exploitation move, where an overwritten link makes the next allocation return an attacker-chosen address and every write through it an arbitrary write | `secure`: per-page keyed link encoding, plus a decode check requiring the link to be block-aligned AND inside the SAME segment as the block carrying it (`page::link_is_plausible`), aborting silently rather than following it. The segment bound is what constrains a DELIBERATE attacker — alignment alone filters accidents, since every address worth steering an allocator at is already pointer-aligned. Both arms are adversarially tested (`tests/corruption.rs` poisons a real free list and asserts SIGABRT, not SIGSEGV) and fuzzed (`fuzz_targets/corruption.rs`). **The default build performs neither the encoding nor the check** — upstream parity, and the reason enabling `secure` is a security decision rather than a performance one |
 | **R**epudiation | (not applicable — no authentication or audit domain of its own) | N/A |
 | **I**nformation disclosure | Recycled blocks leaking prior contents through the zero guarantee | `free_is_zero` is conservatively cleared on purge/reuse; the zalloc invariant is G1-gated on 1M-op traces; the Darwin decommit contract violation that could have stale-exposed pages was found and fixed in 0.4.0 |
 | **D**enial of service | Forced abort or hang from reachable inputs | Double-free abort is a deliberate policy (corruption beats availability). Known gap: heap-creation OOM aborts instead of null-returning (`init.rs:499`, R-003). The init CAS winner aborts rather than hangs on TLS-slot failure (audited 2026-08-06) |
 | **E**levation of privilege | The allocator runs at the host's privilege; the escalation risk is memory corruption → see Tampering | Loom-modeled cross-thread protocol; Miri whole-target in CI; 640-thread churn probe; differential oracle |
 
-## What the `secure` feature adds (opt-in; a flat ~15 instructions per allocation)
+### T1 double-free checks
 
-**Always on with the feature:** per-page encrypted free-list links, and a
-same-segment + alignment bound on every decoded link.
+On a binned page, the default local free path checks for `used` underflow.
+With another block still live, a repeated local free can pass that check
+and leave the same address available for repeated allocation.
+
+A remote push rejects a repeat of the head of either the page's
+`xthread_free` list or the heap's delayed list. The owner bounds its walk of
+the page list by `used`, so a cycle from interleaved remote frees aborts
+on the first collection. Span retirement also aborts if that list is
+nonempty. The first remote free on a parked full page and remote frees of
+owned single-block pages go on the heap's delayed list, outside the
+retirement check.
+
+The `secure` owner checks cover the parked, cached large and huge cases in
+the table. A remote second free can still go undetected after a local free
+or after collection of the first remote free.
+`blockmap` checks binned blocks when the owner frees them or collects remote
+frees. Single-block pages have no bitmap.
+
+## What the `secure` feature adds (opt-in)
+
+**Page free lists.** Each page encodes its links with its own keys. Decoded
+nonnull links must be aligned and in the same segment. On a local free,
+upstream's `mi_check_is_double_free` check scans `free`, `local_free` and
+the cross-thread list only if the block's first word decodes to null or a
+plausible link.
+
+**Heap delayed list.** The list spans pages with different keys and stores
+plain links. Before following a link, `page::delayed_link_is_plausible`
+checks alignment and segment-map membership (best effort). The address must
+match the page area start for a single-block page or a slot on a binned
+page's reserved block grid. The drain checks page ownership except at
+thread exit, when the pages have already been disowned. The function
+documents the residual risk.
 
 **Available but INERT until asked for:** guarded objects and their guard pages.
 The `guarded_max` option defaults to 0, so `init::create_heap` skips both
@@ -80,13 +111,17 @@ that sentence twice; the previous wording here implied otherwise.
 preloaded `.so` differing) — this supersedes an earlier "4–7%" estimate that
 was roughly 3–4× too pessimistic:
 
-- **A flat ~15 instructions per allocation**, not a percentage. It lands as
+- **About 15 extra instructions per allocation** on free-list paths. This adds
   8–25% per-op purely because the base varies (batch_lifo 60.17 → 75.14 is
   25%; big 171.00 → 185.00 is 8%). `usable` (30.00) and `huge` (666.00) are
   **+0.00** — neither walks a free list, which is what confirms the cost is
   link traffic and nothing else. `realloc` is +46 ≈ 3×15, matching its three
   free-list operations.
 - **+0.6% to +1.8% whole-program** on lua / perl / sqlite.
+
+These measurements predate the free-path checks. The local free fast path
+grew from 22 to 29 instructions in the x86-64 release build. Draining the
+delayed list adds a segment-map lookup and an address check per block.
 
 ## What `blockmap` adds (opt-in, and expensive: ~+58 instructions per allocation)
 
@@ -124,7 +159,7 @@ headline result of the optimization campaign — on real programs, not merely on
 synthetic loops. perl 0.9991 → 1.0160, sqlite 1.0003 → 1.0061, calloc 0.949 →
 1.041, batch_lifo 1.008 → 1.259. Services facing untrusted input should enable
 it anyway and accept ~1–2%; the default build matches upstream mimalloc's
-release posture plus double-free detection.
+release posture plus partial double-free detection.
 
 **These mitigations are tested for EFFICACY, not merely for function.** That
 distinction was a real gap until 2026-08-20: the tests in `secure.rs` all
