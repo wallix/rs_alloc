@@ -305,6 +305,15 @@ run_case "thread teardown keeps a handle-owned heap box alive" \
   's/if \(\*hb\)\.handle_owned \{/if false \&\& (*hb).handle_owned {/' \
   "--test thread_teardown heap_used_and_dropped_after_explicit_teardown" "" "-p rs_alloc-api"
 
+# --- heap_delete drains the old delayed list after adopting every segment ---
+# A remote free of a single-block span can push to the old list after
+# `collect_for_teardown`. Skip the final drain (the teardown drain earlier in
+# the file is identical, hence the comment anchor) and the span stays carved.
+run_case "heap_delete drains delayed frees that raced adoption" \
+  "crates/rs_alloc/src/init.rs" \
+  's/(plain pointers \(see `page::remote_free`\)\.\n        )let mut b = \(\*hb\)\.delayed\.head\.swap\(0, Ordering::AcqRel\) as \*mut crate::page::Block;/${1}let mut b: *mut crate::page::Block = ptr::null_mut();/' \
+  "--test heap_delete_race"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

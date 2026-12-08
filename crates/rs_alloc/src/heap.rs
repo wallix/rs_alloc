@@ -2054,9 +2054,10 @@ impl Heap {
         }
     }
 
-    /// Adopt an abandoned segment: take ownership, re-home every live page,
-    /// retire the already-dead ones (called with the segment OFF the global
-    /// abandoned list, thread_id already set to us by the caller).
+    /// Adopt a segment: take ownership, re-home every live page, retire the
+    /// already-dead ones. Called with the segment on no heap's list and
+    /// `thread_id` already ours: popped off the global abandoned list, or
+    /// re-homed by `heap_delete`.
     ///
     /// **Returns `false` when `seg` was RELEASED during adoption** — it is
     /// unmapped, and the caller must not touch the pointer again. Adoption
@@ -2071,8 +2072,9 @@ impl Heap {
     /// on aarch64-apple-darwin it faults immediately (19 of 20 stress runs).
     ///
     /// # Safety
-    /// `seg` must be a Normal segment popped from the abandoned list, owned
-    /// by nobody; calling thread becomes the owner.
+    /// The caller must own `seg`, a Normal or Huge segment detached from all
+    /// heap lists. `abandoned_pop` assigns ownership before returning.
+    /// During `heap_delete`, the calling thread already owns the segment.
     #[must_use = "returns false when the segment was released — using it then is a use-after-free"]
     pub unsafe fn adopt_segment(&mut self, seg: *mut Segment) -> bool {
         // SAFETY: we are the sole owner as of now; walking spans follows the
@@ -2152,7 +2154,7 @@ impl Heap {
                         self.mark_queue_live(bin);
                     } else {
                         // Large single-block span: stays unqueued; a dead one
-                        // is retired by a later collect, same rule as above.
+                        // is retired by the second pass below.
                         page_collect_and_set_flag(slot, XFLAG_DELAYED);
                         saw_large_span = true;
                     }

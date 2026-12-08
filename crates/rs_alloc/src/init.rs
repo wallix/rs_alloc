@@ -1147,6 +1147,11 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
 /// `mi_heap_delete`: free the heap structure, MIGRATING its live pages and
 /// segments into the thread's backing heap (blocks stay valid).
 ///
+/// After `collect_for_teardown`, adoption sets each live page's `xheap` to
+/// the backing heap's delayed list, then waits out FREEING before collecting
+/// the page's remote frees and setting its final flag in the same exchange.
+/// Once no remote can push to the old list, drain it before releasing the box.
+///
 /// # Safety
 /// `hb` must be a live first-class heap owned by the calling thread, not the
 /// backing heap, used never again.
@@ -1184,11 +1189,20 @@ pub unsafe fn heap_delete(hb: *mut HeapBox) {
         h.huge_segments = ptr::null_mut();
         while !hseg.is_null() {
             let next = (*hseg).next;
-            let pg = &raw mut (*hseg).pages[1];
-            (*pg).xheap.store(bh.delayed as usize, Ordering::Release);
-            (*hseg).next = bh.huge_segments;
-            bh.huge_segments = hseg;
+            // Adoption counts Huge and Normal segments in `stats.reclaims`.
+            // It returns false when it releases an empty Huge segment. Either
+            // way the saved link is the next segment, so the result is unused.
+            let _ = bh.adopt_segment(hseg);
             hseg = next;
+        }
+        // Blocks queued since collect_for_teardown still count as live, so
+        // their segments survived adoption. Free them on the backing heap.
+        // Delayed-list links are plain pointers (see `page::remote_free`).
+        let mut b = (*hb).delayed.head.swap(0, Ordering::AcqRel) as *mut crate::page::Block;
+        while !b.is_null() {
+            let next = (*b).next;
+            bh.free_local(b.cast());
+            b = next;
         }
         // Fold the dying heap's counters into backing so process totals hold.
         merge_stats(&mut bh.stats, &h.stats);

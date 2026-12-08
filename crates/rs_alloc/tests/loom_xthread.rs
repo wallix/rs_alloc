@@ -15,7 +15,7 @@
 //! - `NEVER`   (3): page abandoned, no owning heap — remote frees go on the
 //!   page's own list; the adopter collects them.
 //!
-//! Run: RUSTFLAGS="--cfg loom" cargo test --test loom_xthread --release
+//! Run: RUSTFLAGS="--cfg loom" cargo test -p rs_alloc --test loom_xthread --release
 //!
 //! Blocks are modeled as small integers; "losing" one means the protocol lost
 //! memory, pushing after heap death means use-after-free — both assert.
@@ -334,5 +334,164 @@ fn park_unpark_vs_remote() {
         tp.join().unwrap();
         let total = m.owner_collect() + m.owner_drain_delayed();
         assert_eq!(total, 1, "block lost across park transition");
+    });
+}
+
+/// Models `heap_delete` moving a single-block page from A to B before
+/// releasing A. Such pages keep DELAYED, including those in huge segments.
+struct Rehome {
+    xthread: AtomicUsize,
+    /// Index 0 selects heap A (being deleted), 1 selects B (the backing heap).
+    xheap: AtomicUsize,
+    delayed: [AtomicUsize; 2],
+    /// False once `heap_delete` releases A's storage.
+    a_alive: AtomicBool,
+    next: [AtomicUsize; 4],
+}
+
+impl Rehome {
+    fn new() -> Rehome {
+        Rehome {
+            xthread: AtomicUsize::new(DELAYED),
+            xheap: AtomicUsize::new(0),
+            delayed: Default::default(),
+            a_alive: AtomicBool::new(true),
+            next: Default::default(),
+        }
+    }
+
+    /// Models `page::remote_free` restoring DELAYED after a single-block push.
+    fn remote_free(&self, id: usize) {
+        loop {
+            let x = self.xthread.load(Ordering::Acquire);
+            match x & XMASK {
+                DELAYED => {
+                    if self
+                        .xthread
+                        .compare_exchange(
+                            x,
+                            (x & !XMASK) | FREEING,
+                            Ordering::AcqRel,
+                            Ordering::Relaxed,
+                        )
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let h = self.xheap.load(Ordering::Acquire);
+                    assert!(
+                        h == 1 || self.a_alive.load(Ordering::Acquire),
+                        "UAF: delayed push into the deleted heap"
+                    );
+                    loop {
+                        let d = self.delayed[h].load(Ordering::Acquire);
+                        self.next[id].store(d, Ordering::Relaxed);
+                        assert!(
+                            h == 1 || self.a_alive.load(Ordering::Acquire),
+                            "UAF: delayed push into the deleted heap"
+                        );
+                        if self.delayed[h]
+                            .compare_exchange(d, id << 8, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok()
+                        {
+                            break;
+                        }
+                    }
+                    loop {
+                        let y = self.xthread.load(Ordering::Acquire);
+                        if self
+                            .xthread
+                            .compare_exchange(
+                                y,
+                                (y & !XMASK) | DELAYED,
+                                Ordering::AcqRel,
+                                Ordering::Relaxed,
+                            )
+                            .is_ok()
+                        {
+                            break;
+                        }
+                    }
+                    return;
+                }
+                FREEING => loom::thread::yield_now(),
+                flag => {
+                    self.next[id].store(x >> 8 << 8, Ordering::Relaxed);
+                    if self
+                        .xthread
+                        .compare_exchange(x, (id << 8) | flag, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_ok()
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Waits out FREEING before changing the flag. With `steal`, the same
+    /// exchange takes the page list, as in `page_collect_and_set_flag`.
+    fn set_flag(&self, flag: usize, steal: bool) -> usize {
+        loop {
+            let x = self.xthread.load(Ordering::Acquire);
+            if x & XMASK == FREEING {
+                loom::thread::yield_now();
+                continue;
+            }
+            let keep = if steal { 0 } else { x & !XMASK };
+            if self
+                .xthread
+                .compare_exchange(x, keep | flag, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return if steal { self.count(x >> 8) } else { 0 };
+            }
+        }
+    }
+
+    fn count(&self, mut id: usize) -> usize {
+        let mut n = 0;
+        while id != 0 {
+            n += 1;
+            id = self.next[id].load(Ordering::Relaxed) >> 8;
+        }
+        n
+    }
+
+    fn drain(&self, h: usize) -> usize {
+        self.count(self.delayed[h].swap(0, Ordering::AcqRel) >> 8)
+    }
+
+    /// Models `adopt_segment` setting `xheap`, collecting the page list and
+    /// restoring DELAYED. Drains A before release and returns the total
+    /// number of blocks collected or drained.
+    fn heap_delete(&self) -> usize {
+        self.xheap.store(1, Ordering::Release);
+        let collected = self.set_flag(DELAYED, true);
+        let drained = self.drain(0);
+        self.a_alive.store(false, Ordering::Release);
+        collected + drained
+    }
+}
+
+/// A remote free racing with adoption must finish any push to A before A is
+/// released. The block is counted exactly once across deletion, the page
+/// list and the backing heap's delayed list.
+#[test]
+fn delayed_push_vs_heap_delete_rehome() {
+    loom::model(|| {
+        let m = Arc::new(Rehome::new());
+        let m1 = m.clone();
+        let t1 = thread::spawn(move || m1.remote_free(1));
+        let md = m.clone();
+        let td = thread::spawn(move || md.heap_delete());
+        t1.join().unwrap();
+        let taken = td.join().unwrap();
+        let x = m.xthread.load(Ordering::Relaxed);
+        let on_page = m.count(x >> 8);
+        let on_backing = m.drain(1);
+        assert_eq!(m.drain(0), 0, "a free reached the deleted heap's list");
+        assert_eq!(taken + on_page + on_backing, 1, "re-homing lost the block");
+        assert_eq!(x & XMASK, DELAYED);
     });
 }
