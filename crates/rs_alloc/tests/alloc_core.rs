@@ -689,3 +689,63 @@ fn rezalloc_in_place_shrink_then_grow_reads_zero() {
         }
     }
 }
+
+const HUGE_INTERIOR_MARKER: &str = "RS_ALLOC_HUGE_INTERIOR_REMOTE_CHILD";
+
+/// A remote free through `area + 13` must link the block start on the owner's
+/// delayed list or, after owner exit, on the abandoned page's list. Each case
+/// runs in a child because a misaligned link write aborts in debug builds.
+#[cfg_attr(miri, ignore)] // spawns a child process
+#[test]
+fn huge_aligned_at_interior_pointer_frees_across_threads() {
+    use rs_alloc::alloc::malloc_aligned_at;
+    const SIZE: usize = 40 << 20;
+    if let Ok(mode) = std::env::var(HUGE_INTERIOR_MARKER) {
+        let addr = if mode == "delayed" {
+            let p = malloc_aligned_at(SIZE, 16, 3);
+            assert!(!p.is_null());
+            let addr = p.expose_provenance();
+            std::thread::spawn(move || {
+                // SAFETY: a live block of the parent thread's heap, freed once.
+                unsafe { free(core::ptr::with_exposed_provenance_mut(addr)) };
+            })
+            .join()
+            .expect("remote free thread");
+            addr
+        } else {
+            let addr = std::thread::spawn(|| {
+                let p = malloc_aligned_at(SIZE, 16, 3);
+                assert!(!p.is_null());
+                p.expose_provenance()
+            })
+            .join()
+            .expect("allocating thread");
+            // SAFETY: a live block of the exited thread's abandoned heap,
+            // freed once.
+            unsafe { free(core::ptr::with_exposed_provenance_mut(addr)) };
+            addr
+        };
+        assert_eq!((addr + 3) % 16, 0);
+        assert_ne!(addr % 8, 0, "the block is not an odd interior pointer");
+        rs_alloc::alloc::collect(true);
+        std::process::exit(0);
+    }
+    for mode in ["delayed", "never"] {
+        let exe = std::env::current_exe().expect("current_exe");
+        let out = std::process::Command::new(exe)
+            .env(HUGE_INTERIOR_MARKER, mode)
+            .args([
+                "--exact",
+                "huge_aligned_at_interior_pointer_frees_across_threads",
+            ])
+            .output()
+            .expect("spawn child");
+        assert!(
+            out.status.success(),
+            "[{mode}] child failed ({}):\n{}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

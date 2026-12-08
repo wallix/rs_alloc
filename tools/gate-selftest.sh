@@ -392,6 +392,13 @@ run_case "secure clears a popped block's link" \
   "--test secure popped_block_keeps_no_link" "" \
   "-p rs_alloc --features secure"
 
+# Without the area hand-off, the push writes a link through an odd interior
+# pointer and the debug alignment check aborts the child.
+run_case "remote free of a single-block page pushes its area" \
+  "crates/rs_alloc/src/page.rs" \
+  's/if \(\*page\)\.flags\.load\(Ordering::Relaxed\) & pflags::SINGLE_BLOCK != 0 \{\n(\s*)\(\*page\)\.area/if false {\n$1(*page).area/' \
+  "--test alloc_core huge_aligned_at_interior_pointer_frees_across_threads"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

@@ -993,6 +993,20 @@ unsafe fn remote_free_general(page: *mut Page, block: *mut Block) {
     if crate::ONE_THREAD {
         unreachable!("a cross-thread free on a build that asserted a single thread");
     }
+    // A huge aligned-at allocation without HAS_ALIGNED or a guarded object can
+    // arrive here as an interior pointer. Either push needs space for an aligned
+    // link. For example, malloc_aligned_at(40 MiB, 16, 3) returns area + 13.
+    // On a single-block page (large span or huge segment), unalign returns area.
+    // Its stable list states are DELAYED and NEVER, so it bypasses the NORMAL push.
+    // SAFETY: the caller keeps the page live. SINGLE_BLOCK is stable while a
+    // block is live, and area is fixed for that single-block page.
+    let block = unsafe {
+        if (*page).flags.load(Ordering::Relaxed) & pflags::SINGLE_BLOCK != 0 {
+            (*page).area.cast::<Block>()
+        } else {
+            block
+        }
+    };
     // Both arms below detect a double free with one compare and `break` to
     // the single abort AFTER the loop; see `remote_double_free` for why that
     // abort is a tail call and not a diverging one.
