@@ -4213,7 +4213,9 @@ the fast-path perf campaign; the v1 geomean gate.
 ## M8 — Hardening + purge; **v1 SIGN-OFF BLOCKED by an open defect** (2026-08-05)
 
 **Landed:** `random.rs` — self-contained ChaCha8 CSPRNG, per-heap streams,
-OS-seeded (BCryptGenRandom / /dev/urandom) with a documented fallback mix.
+seeded by `BCryptGenRandom` on Windows or `getrandom(2)` on Linux. Unix
+`std` builds try `/dev/urandom` if needed. A documented fallback mixes the
+key when OS entropy is unavailable.
 `secure` feature — **encrypted free lists** (`enc = (next + key2) ^ key1`, fresh
 per-page keys, corrupt links caught by an alignment check on decode) routed
 through `block_next`/`block_set_next` at every traversal.

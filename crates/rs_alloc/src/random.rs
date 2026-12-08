@@ -186,6 +186,34 @@ impl Default for Random {
     }
 }
 
+/// Fill the key through [`crate::prim::os_random`]. On failure, leave it
+/// untouched so the caller can try its fallback.
+#[cfg(all(target_os = "linux", not(miri)))]
+fn getrandom(key: &mut [u32; 8]) -> bool {
+    let mut bytes = [0u8; 32];
+    if !crate::prim::os_random(&mut bytes) {
+        return false;
+    }
+    for (k, c) in key.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *k = u32::from_ne_bytes(*c);
+    }
+    true
+}
+
+/// Source used by this thread's last [`os_entropy`] call in the `std` path.
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    None,
+    Getrandom,
+    Urandom,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+std::thread_local! {
+    static LAST_SOURCE: core::cell::Cell<Source> = const { core::cell::Cell::new(Source::None) };
+}
+
 #[cfg(all(windows, not(miri)))]
 fn os_entropy(key: &mut [u32; 8]) -> bool {
     // RtlGenRandom via SystemFunction036 is the classic mimalloc path; the
@@ -212,8 +240,16 @@ fn os_entropy(key: &mut [u32; 8]) -> bool {
 // written when `std` was unconditional.
 #[cfg(all(unix, feature = "std", not(miri)))]
 fn os_entropy(key: &mut [u32; 8]) -> bool {
-    // /dev/urandom: universally available and needs no libc feature probing.
     use std::io::Read;
+    #[cfg(all(test, target_os = "linux"))]
+    LAST_SOURCE.with(|c| c.set(Source::None));
+    #[cfg(target_os = "linux")]
+    if getrandom(key) {
+        #[cfg(test)]
+        LAST_SOURCE.with(|c| c.set(Source::Getrandom));
+        return true;
+    }
+    // Reading /dev/urandom needs no libc feature probe.
     let Ok(mut f) = std::fs::File::open("/dev/urandom") else {
         return false;
     };
@@ -226,6 +262,8 @@ fn os_entropy(key: &mut [u32; 8]) -> bool {
     let mut got = 0usize;
     while let Some(rest) = buf.get_mut(got..) {
         if rest.is_empty() {
+            #[cfg(all(test, target_os = "linux"))]
+            LAST_SOURCE.with(|c| c.set(Source::Urandom));
             return true;
         }
         match f.read(rest) {
@@ -265,8 +303,19 @@ fn os_entropy(_key: &mut [u32; 8]) -> bool {
     // open `/dev/urandom`.
     not(all(unix, feature = "std"))
 ))]
-fn os_entropy(_key: &mut [u32; 8]) -> bool {
-    false
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(clippy::needless_pass_by_ref_mut, reason = "only Linux writes the key")
+)]
+fn os_entropy(key: &mut [u32; 8]) -> bool {
+    // Linux can use the syscall without a `std` file reader.
+    #[cfg(target_os = "linux")]
+    return getrandom(key);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = key;
+        false
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", not(miri)))]
@@ -293,6 +342,52 @@ mod tests {
         c.seed_from([1, 2, 3, 4, 5, 6, 7, 8], 43);
         let zs: Vec<u32> = (0..64).map(|_| c.next_u32()).collect();
         assert_ne!(xs, zs);
+    }
+
+    /// Skip syscall tests on pre-3.17 kernels (`ENOSYS`) or when seccomp
+    /// denies the call (`EPERM` or `ENOSYS`). Other errors fail the test.
+    #[cfg(all(target_os = "linux", not(miri)))]
+    fn getrandom_available() -> bool {
+        let mut b = [0u8; 4];
+        if crate::prim::os_random(&mut b) {
+            return true;
+        }
+        let e = crate::prim::errno();
+        assert!(
+            e == libc::ENOSYS || e == libc::EPERM,
+            "getrandom failed with errno {e}"
+        );
+        eprintln!("skipped: getrandom(2) refused with errno {e}");
+        false
+    }
+
+    #[cfg(all(target_os = "linux", not(miri)))]
+    #[test]
+    fn getrandom_fills_the_whole_key() {
+        if !getrandom_available() {
+            return;
+        }
+        let mut a = [0u32; 8];
+        let mut b = [0u32; 8];
+        assert!(getrandom(&mut a) && getrandom(&mut b));
+        assert_ne!(a, b);
+        // Sixteen random words contain a zero with probability about 16 in 2^32.
+        assert!(
+            a.iter().chain(&b).all(|&w| w != 0),
+            "a key contained a zero word"
+        );
+    }
+
+    /// The Linux `std` path tries `getrandom(2)` before `/dev/urandom`.
+    #[cfg(all(target_os = "linux", not(miri)))]
+    #[test]
+    fn os_entropy_prefers_getrandom() {
+        if !getrandom_available() {
+            return;
+        }
+        let mut k = [0u32; 8];
+        assert!(os_entropy(&mut k));
+        assert_eq!(LAST_SOURCE.with(core::cell::Cell::get), Source::Getrandom);
     }
 
     #[test]

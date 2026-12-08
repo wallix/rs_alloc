@@ -447,6 +447,33 @@ pub(super) fn env_for_each(mut f: impl FnMut(*const u8)) {
     }
 }
 
+/// Fill `buf` without blocking. See [`super::os_random`].
+#[cfg(target_os = "linux")]
+pub(super) fn os_random(buf: &mut [u8]) -> bool {
+    let mut got = 0usize;
+    while let Some(rest) = buf.get_mut(got..) {
+        if rest.is_empty() {
+            return true;
+        }
+        // SAFETY: the kernel writes at most `rest.len()` bytes at `rest`,
+        // which this call borrows mutably.
+        let n = unsafe {
+            libc::syscall(
+                libc::SYS_getrandom,
+                rest.as_mut_ptr(),
+                rest.len(),
+                libc::GRND_NONBLOCK,
+            )
+        };
+        if n > 0 {
+            got = got.saturating_add(n as usize);
+        } else if n == 0 || get_errno() != Some(libc::EINTR) {
+            return false;
+        }
+    }
+    false
+}
+
 #[inline]
 pub(super) fn thread_id() -> usize {
     // SAFETY: no preconditions; pthread_self is async-signal-safe.

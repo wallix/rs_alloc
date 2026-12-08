@@ -255,6 +255,18 @@ pub fn env_for_each(f: impl FnMut(*const u8)) {
     sys::env_for_each(f);
 }
 
+/// Fill `buf` with `getrandom(2)` and `GRND_NONBLOCK`. Failure can mean
+/// `ENOSYS` before Linux 3.17, `EPERM` under seccomp, or `EAGAIN` before
+/// the entropy pool is ready. On failure, `std` builds try `/dev/urandom`.
+///
+/// The syscall needs no path or file descriptor, even in a chroot, with a
+/// full descriptor table, or without `std`. Calling it directly avoids the
+/// glibc 2.25 `getrandom` symbol so the preload library loads on glibc 2.17.
+#[cfg(all(target_os = "linux", not(miri)))]
+pub fn os_random(buf: &mut [u8]) -> bool {
+    sys::os_random(buf)
+}
+
 /// Cheap unique id of the calling thread (the heap-ownership key from M4).
 #[inline]
 pub fn thread_id() -> usize {
