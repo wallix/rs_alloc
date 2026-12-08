@@ -362,6 +362,13 @@ run_case "an in-place heap rezalloc shrink zeroes past the new size" \
   's/            core::ptr::write_bytes\(p\.cast::<u8>\(\)\.add\(newsize\), 0, usable - newsize\);\n//' \
   "--test rezalloc" "" "-p rs_alloc-ffi"
 
+# --- span_free aborts on a pending cross-thread chain -----------------------
+# Without the check, the local free returns while the block is still chained.
+run_case "segment span_free remote-then-local chain" \
+  "crates/rs_alloc/src/segment.rs" \
+  's/if \(\*page\)\.xthread_free\.load\(Ordering::Acquire\) & !crate::page::XMASK != 0 \{/if false {/' \
+  "--test double_free remote_then_local_double_free_aborts"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

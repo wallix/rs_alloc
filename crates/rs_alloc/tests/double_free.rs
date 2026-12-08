@@ -244,3 +244,98 @@ fn large_double_free_aborts() {
 {stderr}"
     );
 }
+
+/// Use the same numeric SIGABRT value as `corruption.rs`.
+#[cfg(unix)]
+const SIGABRT: i32 = 6;
+
+const REMOTE_THEN_LOCAL_MARKER: &str = "RS_ALLOC_REMOTE_THEN_LOCAL_DF_CHILD";
+
+/// Retirement must abort if a local double free brings `used` to zero
+/// while the block is still on the page's cross-thread chain.
+#[cfg_attr(miri, ignore)]
+#[test]
+fn remote_then_local_double_free_aborts() {
+    if std::env::var(REMOTE_THEN_LOCAL_MARKER).is_ok() {
+        use rs_alloc::segment::{page_of, segment_of};
+        // A private heap keeps test harness allocations off these pages.
+        let h = rs_alloc::init::create_heap(0, false, -1);
+        assert!(!h.is_null());
+        // SAFETY: `p` is a live block of this allocator.
+        let page = |p: *mut u8| unsafe { page_of(segment_of(p), p) };
+        // Fill the first page and spill into a second.
+        let mut v = Vec::new();
+        loop {
+            // SAFETY: `h` is a live heap this thread owns.
+            let p = unsafe { rs_alloc::alloc::heap_malloc(h, 64) };
+            assert!(!p.is_null());
+            let spilled = v.first().is_some_and(|&q| page(q) != page(p));
+            v.push(p);
+            if spilled {
+                break;
+            }
+        }
+        let pg2 = page(*v.last().expect("non-empty"));
+        // Allocate more blocks so the second page holds at least two.
+        for _ in 0..7 {
+            // SAFETY: as above.
+            let p = unsafe { rs_alloc::alloc::heap_malloc(h, 64) };
+            assert!(!p.is_null());
+            v.push(p);
+        }
+        let (second, first): (Vec<_>, Vec<_>) = v.into_iter().partition(|&p| page(p) == pg2);
+        assert!(second.len() >= 2);
+        // SAFETY: each pointer passed to `free` is a live block of `h`,
+        // except on the intentional second free of `victim`.
+        unsafe {
+            // Return the first page to the bin so the second retires when empty.
+            rs_alloc::alloc::free(first[0]);
+            let victim = second[1];
+            for &p in &second {
+                if p != victim {
+                    rs_alloc::alloc::free(p);
+                }
+            }
+            let addr = victim.expose_provenance();
+            std::thread::spawn(move || {
+                rs_alloc::alloc::free(core::ptr::with_exposed_provenance_mut::<u8>(addr));
+            })
+            .join()
+            .expect("remote free thread");
+            rs_alloc::alloc::free(victim);
+        }
+        eprintln!("child: local free returned after a remote free");
+        std::process::exit(97);
+    }
+
+    let exe = std::env::current_exe().expect("current_exe");
+    let out = Command::new(exe)
+        .env(REMOTE_THEN_LOCAL_MARKER, "1")
+        .args([
+            "--exact",
+            "remote_then_local_double_free_aborts",
+            "--nocapture",
+        ])
+        .output()
+        .expect("spawn child");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "child exited successfully after a remote-then-local double free:\n{stderr}"
+    );
+    assert_ne!(
+        out.status.code(),
+        Some(97),
+        "local free returned after a remote free:\n{stderr}"
+    );
+    // A setup panic also fails the child process (exit 101).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            out.status.signal(),
+            Some(SIGABRT),
+            "expected the child to terminate with SIGABRT:\n{stderr}"
+        );
+    }
+}

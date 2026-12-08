@@ -1590,6 +1590,13 @@ unsafe fn span_free_impl<const SCHEDULE: bool>(seg: *mut Segment, page: *mut Pag
     unsafe { debug_validate_segment(seg, "span_free:enter") };
     // SAFETY: heap lock held; boundary reads follow the span invariants.
     unsafe {
+        // A retired span has no live blocks. Remote frees count toward `used`
+        // until collection, so its cross-thread chain must be empty. A page
+        // that reuses the slot, even for another size class, could collect a
+        // stale block that overlaps a live allocation.
+        if (*page).xthread_free.load(Ordering::Acquire) & !crate::page::XMASK != 0 {
+            crate::page::double_free_abort();
+        }
         let mut idx = page_index(seg, page);
         let mut len = (*page).slice_count as usize;
         // Where the freed span sat before any merge: its interiors already
