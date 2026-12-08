@@ -1329,6 +1329,11 @@ static ABANDONED_LOCK: AtomicBool = AtomicBool::new(false);
 static ABANDONED_HEADS: [AtomicPtr<Segment>; MAX_SUBPROCS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; MAX_SUBPROCS];
 static SUBPROC_NEXT: AtomicUsize = AtomicUsize::new(1);
+/// Deletion flags protected by `ABANDONED_LOCK`. A visit returns a deleted
+/// subprocess's list to main, even if it detached the list after deletion.
+/// Threads still tagged with the deleted id can push to its list after deletion.
+static SUBPROC_DELETED: [AtomicBool; MAX_SUBPROCS] =
+    [const { AtomicBool::new(false) }; MAX_SUBPROCS];
 /// Diagnostic: segments currently abandoned (all subprocs).
 pub static ABANDONED_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -1366,6 +1371,7 @@ pub fn subproc_delete(id: usize) {
         return;
     }
     abandoned_lock();
+    SUBPROC_DELETED[id].store(true, Ordering::Relaxed);
     // SAFETY: list surgery under the lock.
     unsafe {
         let mut seg = ABANDONED_HEADS[id].swap(ptr::null_mut(), Ordering::AcqRel);
@@ -1413,7 +1419,16 @@ fn my_subproc() -> usize {
 }
 
 /// `mi_abandoned_visit_blocks`: visit live pages/blocks of a subprocess's
-/// abandoned segments, holding the list lock (segments are pinned meanwhile).
+/// abandoned segments.
+///
+/// Detaching the whole list pins its segments until the visit ends. Adoption
+/// and other visits skip them. Callbacks run outside the non-reentrant
+/// `ABANDONED_LOCK`, so they can allocate or force a collection even when
+/// reclaim needs the same lock.
+///
+/// Upstream also hides visited segments from reclaim and requires
+/// `visit_abandoned` at startup to enable visitor locking. Here reclaim
+/// already uses the list lock, so visits need no startup option.
 pub fn abandoned_visit_blocks(
     subproc_id: usize,
     heap_tag: i32,
@@ -1424,17 +1439,55 @@ pub fn abandoned_visit_blocks(
         return false;
     }
     abandoned_lock();
+    let list = ABANDONED_HEADS[subproc_id].swap(ptr::null_mut(), Ordering::Relaxed);
+    abandoned_unlock();
+    // An unwind must restore the segments or they leak while still counted
+    // in `ABANDONED_COUNT`.
+    let detached = Detached { subproc_id, list };
     let mut ok = true;
-    let mut seg = ABANDONED_HEADS[subproc_id].load(Ordering::Acquire);
-    while !seg.is_null() && ok {
-        // SAFETY: the lock pins abandoned segments (adopt also takes it).
+    let mut seg = detached.list;
+    while ok && !seg.is_null() {
+        // SAFETY: detaching the list prevents adoption and gives the visitor
+        // exclusive access to its `next` links.
         unsafe {
             ok = crate::heap::visit_segment_blocks(seg, heap_tag, visit_blocks, false, f);
             seg = (*seg).next;
         }
     }
-    abandoned_unlock();
+    drop(detached);
     ok
+}
+
+/// Prepends the detached list to its subprocess's list on drop, or to the
+/// main list if the subprocess has been deleted.
+struct Detached {
+    subproc_id: usize,
+    list: *mut Segment,
+}
+
+impl Drop for Detached {
+    fn drop(&mut self) {
+        if self.list.is_null() {
+            return;
+        }
+        // SAFETY: only this guard can follow or modify the detached links.
+        // The lock protects the destination head during the splice.
+        unsafe {
+            let mut tail = self.list;
+            while !(*tail).next.is_null() {
+                tail = (*tail).next;
+            }
+            abandoned_lock();
+            let dst = if SUBPROC_DELETED[self.subproc_id].load(Ordering::Relaxed) {
+                0
+            } else {
+                self.subproc_id
+            };
+            (*tail).next = ABANDONED_HEADS[dst].load(Ordering::Relaxed);
+            ABANDONED_HEADS[dst].store(self.list, Ordering::Relaxed);
+            abandoned_unlock();
+        }
+    }
 }
 
 fn abandoned_lock() {

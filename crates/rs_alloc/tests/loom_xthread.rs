@@ -1,7 +1,8 @@
 //! G3: loom model of the cross-thread-free / delayed-free / abandonment
 //! protocol — written BEFORE the implementation (plan §8 M4) and kept as its
 //! specification. Models the PROTOCOL (one page word + one heap list + the
-//! abandon sequence), not the allocator.
+//! abandon sequence), not the allocator. A separate model covers detaching
+//! and restoring the abandoned-segment list during a visit.
 //!
 //! The page's `xthread` word packs a block-list head pointer with a 2-bit flag:
 //! - `NORMAL`  (0): remote frees push onto the page's own list.
@@ -22,8 +23,9 @@
 
 #![cfg(loom)]
 
-use loom::sync::Arc;
+use loom::cell::UnsafeCell;
 use loom::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use loom::sync::{Arc, Mutex};
 use loom::thread;
 
 const XMASK: usize = 3;
@@ -493,5 +495,134 @@ fn delayed_push_vs_heap_delete_rehome() {
         assert_eq!(m.drain(0), 0, "a free reached the deleted heap's list");
         assert_eq!(taken + on_page + on_backing, 1, "re-homing lost the block");
         assert_eq!(x & XMASK, DELAYED);
+    });
+}
+
+/// Models a visit, a push and deletion of subprocess 1. The visitor detaches
+/// the list under the lock and walks it unlocked. Deletion moves the current
+/// list to main (0). A visitor restoring a list after deletion does the same.
+/// Loom checks the segment links for races during the unlocked walk.
+struct Abandoned {
+    /// Model of `ABANDONED_HEADS` (0 means empty) and `SUBPROC_DELETED`,
+    /// both protected by `ABANDONED_LOCK` in the allocator.
+    lists: Mutex<([usize; 2], [bool; 2])>,
+    /// `next` links of segments 1..=3.
+    next: [UnsafeCell<usize>; 4],
+}
+
+impl Abandoned {
+    /// Subprocess 1 starts with segments 1 -> 2. The pusher adds segment 3.
+    fn new() -> Abandoned {
+        let m = Abandoned {
+            lists: Mutex::new(([0, 1], [false; 2])),
+            next: Default::default(),
+        };
+        m.set_link(1, 2);
+        m
+    }
+
+    fn link(&self, seg: usize) -> usize {
+        // SAFETY: loom checks every access to the cell for races.
+        self.next[seg].with(|p| unsafe { *p })
+    }
+
+    fn set_link(&self, seg: usize, to: usize) {
+        // SAFETY: as for `link`.
+        self.next[seg].with_mut(|p| unsafe { *p = to });
+    }
+
+    fn push(&self, seg: usize) {
+        let mut l = self.lists.lock().unwrap();
+        self.set_link(seg, l.0[1]);
+        l.0[1] = seg;
+    }
+
+    fn delete(&self) {
+        let mut l = self.lists.lock().unwrap();
+        l.1[1] = true;
+        let mut seg = core::mem::take(&mut l.0[1]);
+        while seg != 0 {
+            let next = self.link(seg);
+            self.set_link(seg, l.0[0]);
+            l.0[0] = seg;
+            seg = next;
+        }
+        drop(l);
+    }
+
+    /// Returns the set of segments the walk saw (bit = segment id).
+    fn visit(&self) -> usize {
+        let list = core::mem::take(&mut self.lists.lock().unwrap().0[1]);
+        if list == 0 {
+            return 0;
+        }
+        let (mut seen, mut tail) = (1 << list, list);
+        while self.link(tail) != 0 {
+            tail = self.link(tail);
+            seen |= 1 << tail;
+        }
+        let mut l = self.lists.lock().unwrap();
+        // Subprocess 0 if 1 was deleted, else 1.
+        let dst = usize::from(!l.1[1]);
+        self.set_link(tail, l.0[dst]);
+        l.0[dst] = list;
+        seen
+    }
+
+    /// Index owners by segment id and reject cycles and duplicate membership.
+    fn owners(&self) -> [Option<usize>; 4] {
+        let l = self.lists.lock().unwrap();
+        let mut owner = [None; 4];
+        for (sp, &head) in l.0.iter().enumerate() {
+            let mut seg = head;
+            while seg != 0 {
+                assert_eq!(
+                    owner[seg], None,
+                    "segment {seg} appears more than once in the abandoned lists"
+                );
+                owner[seg] = Some(sp);
+                seg = self.link(seg);
+            }
+        }
+        drop(l);
+        owner
+    }
+}
+
+/// Every segment ends on exactly one list. Segments abandoned before
+/// deletion end on the main list.
+#[test]
+fn abandoned_visit_vs_push_and_delete() {
+    loom::model(|| {
+        let m = Arc::new(Abandoned::new());
+        let (mv, mp, md) = (m.clone(), m.clone(), m.clone());
+        let tv = thread::spawn(move || mv.visit());
+        let tp = thread::spawn(move || mp.push(3));
+        let td = thread::spawn(move || md.delete());
+        let seen = tv.join().unwrap();
+        tp.join().unwrap();
+        td.join().unwrap();
+        let owner = m.owners();
+        for (seg, o) in owner.iter().enumerate().skip(1) {
+            assert!(o.is_some(), "segment {seg} was lost");
+        }
+        // Segments 1 and 2 predate deletion. A thread still tagged with
+        // subprocess 1 can push segment 3 there after deletion.
+        assert_eq!(
+            owner[1],
+            Some(0),
+            "a pre-delete segment stayed on the deleted list"
+        );
+        assert_eq!(
+            owner[2],
+            Some(0),
+            "a pre-delete segment stayed on the deleted list"
+        );
+        // Detach captures the whole list: 1 and 2, optionally 3, before
+        // deletion. After deletion it captures 3 alone or an empty list.
+        assert!(
+            matches!(seen, 0 | 0b0110 | 0b1110 | 0b1000),
+            "the walk saw {seen:#b}"
+        );
     });
 }

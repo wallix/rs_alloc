@@ -314,6 +314,14 @@ run_case "heap_delete drains delayed frees that raced adoption" \
   's/(plain pointers \(see `page::remote_free`\)\.\n        )let mut b = \(\*hb\)\.delayed\.head\.swap\(0, Ordering::AcqRel\) as \*mut crate::page::Block;/${1}let mut b: *mut crate::page::Block = ptr::null_mut();/' \
   "--test heap_delete_race"
 
+# --- a panicking abandoned-block visitor re-attaches the list ---------------
+# Skipping the guard on unwind leaks still-counted segments. Restoring the
+# lock across the callback takes multiple edits and trips a 60 s timeout.
+run_case "a panicking abandoned-block visitor re-attaches the list" \
+  "crates/rs_alloc/src/init.rs" \
+  's/let detached = Detached \{ subproc_id, list \};/let detached = core::mem::ManuallyDrop::new(Detached { subproc_id, list });/; s/drop\(detached\);\n    ok/drop(core::mem::ManuallyDrop::into_inner(detached));\n    ok/' \
+  "--test abandoned_visit panicking_visitor"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

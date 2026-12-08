@@ -2706,8 +2706,9 @@ pub struct AreaInfo {
 /// exact snapshots (collect) vs read-only walks (abandoned segments).
 ///
 /// # Safety
-/// `seg` live; if `owner`, calling thread owns it; else it must be pinned
-/// (e.g. the abandoned-list lock is held).
+/// `seg` must be live. With `owner` set, the calling thread must own it.
+/// Otherwise it must be pinned for the walk. `abandoned_visit_blocks` pins
+/// the segment by detaching its list so no thread can adopt and free it.
 pub unsafe fn visit_segment_blocks(
     seg: *mut Segment,
     tag_filter: i32,

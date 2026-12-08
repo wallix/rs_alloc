@@ -1,7 +1,7 @@
    201  crates/rs_alloc/src/alloc.rs
     26  crates/rs_alloc/src/arena.rs
     88  crates/rs_alloc/src/heap.rs
-    46  crates/rs_alloc/src/init.rs
+    47  crates/rs_alloc/src/init.rs
      2  crates/rs_alloc/src/lib.rs
     18  crates/rs_alloc/src/options.rs
     16  crates/rs_alloc/src/os.rs
