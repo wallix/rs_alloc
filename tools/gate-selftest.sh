@@ -322,6 +322,12 @@ run_case "a panicking abandoned-block visitor re-attaches the list" \
   's/let detached = Detached \{ subproc_id, list \};/let detached = core::mem::ManuallyDrop::new(Detached { subproc_id, list });/; s/drop\(detached\);\n    ok/drop(core::mem::ManuallyDrop::into_inner(detached));\n    ok/' \
   "--test abandoned_visit panicking_visitor"
 
+# A full word write can corrupt the next free-list link and crash the child.
+run_case "fresh-zero aligned_at block is zeroed within its extent" \
+  "crates/rs_alloc/src/alloc.rs" \
+  's/usable_size\(p\)\.min\(size_of::<usize>\(\)\)/size_of::<usize>()/' \
+  "--test alloc_core zalloc_aligned_at_short_tail"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

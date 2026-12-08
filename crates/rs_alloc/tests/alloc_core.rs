@@ -545,3 +545,71 @@ fn heap_realloc_keeps_every_byte_for_every_short_copy_length() {
     // SAFETY: nothing of the heap is used after this.
     unsafe { rs_alloc::init::heap_destroy(h) };
 }
+
+const SHORT_TAIL_MARKER: &str = "RS_ALLOC_ZALLOC_ALIGNED_AT_SHORT_TAIL_CHILD";
+
+/// Check that the seven-byte tail is zero, live blocks are disjoint, and the
+/// neighbour keeps its contents. A corrupt free-list link can crash the
+/// allocator, so the parent checks the child process's exit status.
+// Miri cannot spawn the child (see `tests/double_free.rs`).
+#[cfg_attr(miri, ignore)]
+#[test]
+fn zalloc_aligned_at_short_tail_stays_in_its_block() {
+    use rs_alloc::alloc::{heap_malloc, heap_zalloc_aligned_at};
+    if std::env::var(SHORT_TAIL_MARKER).is_err() {
+        let exe = std::env::current_exe().expect("current_exe");
+        let out = std::process::Command::new(exe)
+            .env(SHORT_TAIL_MARKER, "1")
+            .args(["--exact", "zalloc_aligned_at_short_tail_stays_in_its_block"])
+            .output()
+            .expect("spawn child");
+        assert!(
+            out.status.success(),
+            "child failed ({}):\n{}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let h = rs_alloc::init::create_heap(0, true, -1);
+    // SAFETY: this test assumes heap creation and the first allocation succeed.
+    // This thread owns the heap and holds the blocks live until heap_destroy.
+    unsafe {
+        let a = heap_malloc(h, 64);
+        core::ptr::write_bytes(a, 0xA5, 64);
+        let mut live: Vec<(*mut u8, usize)> = vec![(a, 64)];
+        for _ in 0..8 {
+            let p = heap_zalloc_aligned_at(h, 1, 64, 7);
+            assert!(!p.is_null());
+            assert_eq!((p.addr() + 7) % 64, 0);
+            let us = usable_size(p);
+            assert!(us >= 1);
+            for i in 0..us {
+                assert_eq!(p.add(i).read(), 0, "zalloc_aligned_at not zero at {i}");
+            }
+            core::ptr::write_bytes(p, 0x5A, us);
+            live.push((p, us));
+            for _ in 0..32 {
+                let q = heap_malloc(h, 64);
+                assert!(!q.is_null());
+                core::ptr::write_bytes(q, 0x3C, 64);
+                live.push((q, 64));
+            }
+        }
+        live.sort_by_key(|&(p, _)| p.addr());
+        for w in live.windows(2) {
+            assert!(
+                w[0].0.addr() + w[0].1 <= w[1].0.addr(),
+                "{:?}+{} overlaps {:?}",
+                w[0].0,
+                w[0].1,
+                w[1].0
+            );
+        }
+        for i in 0..64 {
+            assert_eq!(a.add(i).read(), 0xA5, "a live neighbour changed at {i}");
+        }
+        rs_alloc::init::heap_destroy(h);
+    }
+}

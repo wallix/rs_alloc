@@ -868,15 +868,25 @@ fn zalloc_first(size: usize) -> *mut u8 {
 /// free-list link in their first word (upstream `_mi_page_malloc_zero` zeroes
 /// exactly that word); recycled blocks need the full memset.
 ///
+/// An `_aligned_at` adjustment can leave less than a word at the end of a
+/// block. On a 64-bit target, `zalloc_aligned_at(1, 64, 7)` leaves seven
+/// bytes. Limit the unaligned write to the smaller of one word and the
+/// usable size.
+///
 /// # Safety
 /// `p` must be a live block just returned by this allocator.
 unsafe fn zero_block(p: *mut u8, is_zero: bool) {
-    if is_zero {
-        // SAFETY: every block has ≥ 8 usable bytes (min bin is 8).
-        unsafe { p.cast::<usize>().write(0) };
-    } else {
-        // SAFETY: p is live with usable_size(p) bytes.
-        unsafe { core::ptr::write_bytes(p, 0, usable_size(p)) };
+    // SAFETY: p must be writable for its usable size. Ordinary blocks start
+    // and end on word boundaries, so a word fits at any aligned p inside one.
+    // The byte writes are bounded by usable_size(p).
+    unsafe {
+        if !is_zero {
+            core::ptr::write_bytes(p, 0, usable_size(p));
+        } else if p.addr() & (size_of::<usize>() - 1) == 0 {
+            p.cast::<usize>().write(0);
+        } else {
+            core::ptr::write_bytes(p, 0, usable_size(p).min(size_of::<usize>()));
+        }
     }
 }
 
