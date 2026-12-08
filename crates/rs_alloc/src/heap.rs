@@ -1856,6 +1856,11 @@ impl Heap {
         unsafe {
             let mut b = (*self.delayed).head.swap(0, Ordering::AcqRel) as *mut Block;
             while !b.is_null() {
+                // Check the plain link before reading its successor.
+                #[cfg(feature = "secure")]
+                if !crate::page::delayed_link_is_plausible(b, Some(self.delayed)) {
+                    crate::page::corrupt_free_list_abort();
+                }
                 let next = (*b).next;
                 // (Calling `free_local_at` directly with the segment and page
                 // resolved here, to skip `free_local`'s null test, measured

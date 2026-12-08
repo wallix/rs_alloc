@@ -311,7 +311,7 @@ run_case "thread teardown keeps a handle-owned heap box alive" \
 # the file is identical, hence the comment anchor) and the span stays carved.
 run_case "heap_delete drains delayed frees that raced adoption" \
   "crates/rs_alloc/src/init.rs" \
-  's/(plain pointers \(see `page::remote_free`\)\.\n        )let mut b = \(\*hb\)\.delayed\.head\.swap\(0, Ordering::AcqRel\) as \*mut crate::page::Block;/${1}let mut b: *mut crate::page::Block = ptr::null_mut();/' \
+  's/(Adoption makes the backing heap the owner for the secure link check\.\n        )let mut b = \(\*hb\)\.delayed\.head\.swap\(0, Ordering::AcqRel\) as \*mut crate::page::Block;/${1}let mut b: *mut crate::page::Block = ptr::null_mut();/' \
   "--test heap_delete_race"
 
 # --- a panicking abandoned-block visitor re-attaches the list ---------------
@@ -398,6 +398,13 @@ run_case "remote free of a single-block page pushes its area" \
   "crates/rs_alloc/src/page.rs" \
   's/if \(\*page\)\.flags\.load\(Ordering::Relaxed\) & pflags::SINGLE_BLOCK != 0 \{\n(\s*)\(\*page\)\.area/if false {\n$1(*page).area/' \
   "--test alloc_core huge_aligned_at_interior_pointer_frees_across_threads"
+
+# Without the bound, the drain follows a forged link into free_local.
+run_case "secure bounds each delayed-list link" \
+  "crates/rs_alloc/src/heap.rs" \
+  's/if !crate::page::delayed_link_is_plausible\(b, Some\(self\.delayed\)\) \{/if false {/' \
+  "--test secure corrupted_delayed_link_aborts" "" \
+  "-p rs_alloc --features secure"
 
 echo
 if ((fail > 0)); then

@@ -294,3 +294,156 @@ fn purge_returns_memory() {
     rs_alloc::options::set(15, -1); // restore the v1 default
     assert!(after > before, "no spans purged: {before} → {after}");
 }
+
+/// The owner must abort on either invalid plain link during collection.
+/// A remote thread frees two large blocks, leaving `b -> a` on the delayed
+/// list. The child replaces the link in `b` with an out-of-heap address
+/// (`garbage`) or an interior pointer into `a` (`interior`).
+///
+/// Thread exit and heap deletion use the same check. The final exit drain
+/// handles pushes after the first drain and before the page switches to NEVER.
+/// This test does not schedule that race. `tests/heap_delete_race.rs` races
+/// heap deletion against large and huge remote frees.
+#[cfg(feature = "secure")]
+#[test]
+#[cfg_attr(miri, ignore)] // spawns a child process
+fn corrupted_delayed_link_aborts() {
+    const MARKER: &str = "RS_ALLOC_DELAYED_LINK_CHILD";
+    if let Ok(mode) = std::env::var(MARKER) {
+        let a = malloc(1 << 20);
+        let b = malloc(1 << 20);
+        assert!(!a.is_null() && !b.is_null());
+        let (aa, ba) = (a.expose_provenance(), b.expose_provenance());
+        std::thread::spawn(move || {
+            // SAFETY: both are live blocks of the parent thread's heap.
+            unsafe {
+                free(core::ptr::with_exposed_provenance_mut(aa));
+                free(core::ptr::with_exposed_provenance_mut(ba));
+            }
+        })
+        .join()
+        .expect("remote free thread");
+        let forged = if mode == "garbage" {
+            0x4141_4141_4141_4140
+        } else {
+            aa + 64
+        };
+        // SAFETY: deliberately writing the link word of a freed, still-mapped
+        // block: the corruption under test.
+        unsafe { b.cast::<usize>().write(forged) };
+        rs_alloc::alloc::collect(true);
+        println!("child: corrupted delayed link was FOLLOWED");
+        std::process::exit(97);
+    }
+
+    for mode in ["garbage", "interior"] {
+        let exe = std::env::current_exe().expect("current_exe");
+        let out = std::process::Command::new(exe)
+            .env(MARKER, mode)
+            .args(["--exact", "corrupted_delayed_link_aborts", "--nocapture"])
+            .output()
+            .expect("spawn child");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !out.status.success(),
+            "[{mode}] child exited cleanly:\n{all}"
+        );
+        assert_ne!(
+            out.status.code(),
+            Some(97),
+            "[{mode}] link followed:\n{all}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            const SIGABRT: i32 = 6;
+            assert_eq!(
+                out.status.signal(),
+                Some(SIGABRT),
+                "[{mode}] died, but not on the check (SIGABRT):\n{all}"
+            );
+        }
+    }
+}
+
+/// The secure drain must accept remote frees of huge blocks with an odd offset
+/// or a large alignment, an over-aligned large block, a guarded object, and
+/// aligned-at blocks from full pages. The child drains both heaps so a false
+/// positive is visible as an abort.
+#[cfg(feature = "secure")]
+#[test]
+#[cfg_attr(miri, ignore)] // spawns a child process
+fn delayed_list_bound_accepts_interior_and_guarded_frees() {
+    use rs_alloc::alloc::{heap_collect, heap_malloc, malloc_aligned, malloc_aligned_at};
+    const MARKER: &str = "RS_ALLOC_DELAYED_ACCEPT_CHILD";
+    if std::env::var(MARKER).is_ok() {
+        use rs_alloc::types::{LARGE_OBJ_SIZE_MAX, SEGMENT_SIZE};
+        // Alignment is capped at `SEGMENT_SIZE / 2`; scale to the geometry so
+        // the small profile and `ra_segment_size` also exercise each case.
+        let huge_align = (1 << 20).min(SEGMENT_SIZE / 4);
+        let large_align = (64 * 1024).min(SEGMENT_SIZE / 8);
+        let large_size = (300 * 1024).min(LARGE_OBJ_SIZE_MAX / 2);
+        let mut ps = vec![
+            malloc_aligned_at(40 << 20, 16, 3),
+            malloc_aligned_at(40 << 20, huge_align, 0),
+            malloc_aligned(large_size, large_align),
+        ];
+        // Interior pointers (`HAS_ALIGNED`) on small pages, enough to fill
+        // and park several.
+        for _ in 0..4096 {
+            ps.push(malloc_aligned_at(100, 128, 8));
+        }
+        let h = init::create_heap(0, true, -1);
+        // SAFETY: heap ours; guard every eligible object in [1, 64 KiB].
+        let g = unsafe {
+            (*(*h).heap.get()).guarded_set_size_bound(1, 64 * 1024);
+            (*(*h).heap.get()).guarded_set_sample_rate(1, 0x1234);
+            let before = (*(*h).heap.get()).stats.guarded;
+            let g = heap_malloc(h, 500);
+            assert_eq!((*(*h).heap.get()).stats.guarded, before + 1);
+            g
+        };
+        ps.push(g);
+        assert!(ps.iter().all(|p| !p.is_null()));
+        let addrs: Vec<usize> = ps.iter().map(|p| p.expose_provenance()).collect();
+        std::thread::spawn(move || {
+            // In reverse, so the first free into each parked page, the one
+            // that takes the delayed list, is not the page's first block.
+            for a in addrs.into_iter().rev() {
+                // SAFETY: live blocks of the parent thread's heaps, each
+                // freed once.
+                unsafe { free(core::ptr::with_exposed_provenance_mut(a)) };
+            }
+        })
+        .join()
+        .expect("remote free thread");
+        // SAFETY: `h` is ours and no longer used after its destroy.
+        unsafe {
+            heap_collect(h, true);
+            init::heap_destroy(h);
+        }
+        rs_alloc::alloc::collect(true);
+        std::process::exit(0);
+    }
+    let exe = std::env::current_exe().expect("current_exe");
+    let out = std::process::Command::new(exe)
+        .env(MARKER, "1")
+        .args([
+            "--exact",
+            "delayed_list_bound_accepts_interior_and_guarded_frees",
+            "--nocapture",
+        ])
+        .output()
+        .expect("spawn child");
+    assert!(
+        out.status.success(),
+        "child failed ({}):\n{}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -181,6 +181,11 @@ unsafe fn blockmap_transition(page: *mut Page, b: *const u8, to_live: bool) {
     }
 }
 
+/// Low bits that must be clear for link alignment. Since `MAX_ALIGN_SIZE` is a
+/// power of two, the mask is `min(MAX_ALIGN_SIZE, 8) - 1` without a non-const
+/// call to `Ord::min`.
+const LINK_ALIGN_MASK: usize = (crate::types::MAX_ALIGN_SIZE - 1) & 7;
+
 /// Could `dec` be a genuine free-list link stored in a block at `b_addr`?
 ///
 /// The bound is the SEGMENT, not the page, and that is a measured decision
@@ -232,8 +237,7 @@ pub fn link_is_plausible(dec: usize, b_addr: usize) -> bool {
     } else {
         (dec, b_addr)
     };
-    dec.is_multiple_of(crate::types::MAX_ALIGN_SIZE.min(8))
-        && (dec ^ b_addr) < crate::types::SEGMENT_SIZE
+    dec & LINK_ALIGN_MASK == 0 && (dec ^ b_addr) < crate::types::SEGMENT_SIZE
 }
 
 /// Read a free-list link (decoding under `secure`).
@@ -360,6 +364,67 @@ impl DelayedList {
 impl Default for DelayedList {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Check a [`DelayedList`] head or next pointer before the drain follows it.
+///
+/// A heap-wide list has no common page key and can span segments, so its plain
+/// links need a different check from [`block_next`]. Each delayed block costs
+/// a segment-map lookup and an address check. The address must be aligned and,
+/// when supplied, the owner list must match. For a large span or huge segment,
+/// both `remote_free_general` and `unalign` use the page area as the block
+/// start, even for an interior pointer. A binned page uses its reserved grid.
+///
+/// Segment-map membership is best effort. The small-profile range table accepts
+/// every address after overflow. A huge reservation includes any tail decommitted
+/// at `huge_trim`, and a concurrent release can invalidate a lookup. Reading
+/// invalid metadata can signal SIGSEGV before the drain can abort on corruption.
+///
+/// Residual: with `owner` `None` (the thread-exit drain, after the pages
+/// were disowned) ownership is not checked. A forged pointer at a
+/// segment-size boundary inside a huge buffer is then read against a header
+/// the attacker wrote, which takes only that buffer's address; `page_of`
+/// yields an attacker-chosen page, and the drain's `remote_free` CASes on
+/// it. With `owner` `Some`, the forged header must name this heap's list,
+/// which takes the heap's address, a read primitive the encoding does not
+/// defend against either. On the `None` path a forged page can also trip
+/// `div_by_block_size`'s debug assertions or overflow `reserved * bsize` in
+/// a debug build. Either can panic. Release builds have no equivalent checks.
+///
+/// # Safety
+/// The caller is the owner of the list's heap (or its exiting thread).
+#[cfg(feature = "secure")]
+pub(crate) unsafe fn delayed_link_is_plausible(
+    b: *mut Block,
+    owner: Option<*const DelayedList>,
+) -> bool {
+    if b.addr() & LINK_ALIGN_MASK != 0 || !crate::segment_map::contains(b.cast()) {
+        return false;
+    }
+    // SAFETY: a genuine queued block keeps its page live. The map check alone
+    // cannot establish this for an invalid link (see above). When supplied, the
+    // owner must match the Acquire load of xheap before we read area and, on a
+    // binned page, block_size and reserved. Those fields are stable for a live
+    // binned page. Thread exit omits this owner check.
+    unsafe {
+        let seg = crate::segment::segment_of(b.cast());
+        let pg = crate::segment::page_of(seg, b.cast());
+        if let Some(list) = owner
+            && (*pg).xheap.load(Ordering::Acquire) != list as usize
+        {
+            return false;
+        }
+        let flags = (*pg).flags.load(Ordering::Relaxed);
+        let off = b.addr().wrapping_sub((*pg).area.addr());
+        if flags & pflags::SINGLE_BLOCK != 0 {
+            return off == 0;
+        }
+        // For a genuine bin size, the reserved byte bound keeps the quotient
+        // in range. A zero block size fails the bound before the division.
+        let bsize = (*pg).block_size;
+        off < (*pg).reserved as usize * bsize
+            && crate::bins::div_by_block_size(off, bsize) * bsize == off
     }
 }
 
@@ -793,7 +858,8 @@ unsafe fn secure_free_is_suspect(page: *mut Page, block: *mut Block) -> bool {
         } else {
             (dec, block.addr())
         };
-        let plausible = (dec_off ^ addr_off) & (!(crate::types::SEGMENT_SIZE - 1) | 7) == 0;
+        let plausible =
+            (dec_off ^ addr_off) & (!(crate::types::SEGMENT_SIZE - 1) | LINK_ALIGN_MASK) == 0;
         debug_assert_eq!(plausible, link_is_plausible(dec, block.addr()));
         dec == 0 || plausible
     }
@@ -1042,9 +1108,8 @@ unsafe fn remote_free_general(page: *mut Page, block: *mut Block) {
                             if head == block as usize {
                                 break 'push;
                             }
-                            // Delayed-list links are heap-scoped: encoding
-                            // them would need the owner's page keys here, so
-                            // they stay plain even in secure builds.
+                            // A heap-wide list has no common page key. The secure
+                            // drain checks each plain link before following it.
                             (*block).next = crate::ptr_with_addr(block, head);
                             if (*dl)
                                 .head

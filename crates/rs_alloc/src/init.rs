@@ -1108,6 +1108,11 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
         // their pages' own lists (flag NEVER routes them there).
         let mut b = (*hb).delayed.head.swap(0, Ordering::AcqRel) as *mut crate::page::Block;
         while !b.is_null() {
+            // This heap has relinquished its pages, so it cannot check ownership.
+            #[cfg(feature = "secure")]
+            if !crate::page::delayed_link_is_plausible(b, None) {
+                crate::page::corrupt_free_list_abort();
+            }
             let next = (*b).next;
             let seg = segment::segment_of(b.cast());
             let pg = segment::page_of(seg, b.cast());
@@ -1197,9 +1202,13 @@ pub unsafe fn heap_delete(hb: *mut HeapBox) {
         }
         // Blocks queued since collect_for_teardown still count as live, so
         // their segments survived adoption. Free them on the backing heap.
-        // Delayed-list links are plain pointers (see `page::remote_free`).
+        // Adoption makes the backing heap the owner for the secure link check.
         let mut b = (*hb).delayed.head.swap(0, Ordering::AcqRel) as *mut crate::page::Block;
         while !b.is_null() {
+            #[cfg(feature = "secure")]
+            if !crate::page::delayed_link_is_plausible(b, Some(bh.delayed)) {
+                crate::page::corrupt_free_list_abort();
+            }
             let next = (*b).next;
             bh.free_local(b.cast());
             b = next;
