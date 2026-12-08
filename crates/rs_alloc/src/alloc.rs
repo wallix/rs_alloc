@@ -3193,12 +3193,27 @@ pub unsafe fn heap_check_owned(hb: *mut init::HeapBox, p: *const u8) -> bool {
         return false;
     }
     let seg = segment_of(p.cast_mut());
-    // SAFETY: contains ⇒ live segment of ours.
+    // SAFETY: heap_contains_block found a live segment on this heap.
+    // On normal segments, span_mark gives every slice in [HEADER_SLICES,
+    // next_free_slice) a valid span-start entry, even after free.
+    // A Huge segment uses one page. Only the header check applies because
+    // a wasm huge block can extend beyond the SLICES_PER_SEGMENT entries.
     unsafe {
+        let idx = (p.addr() - seg.addr()) / crate::types::SEGMENT_SLICE_SIZE;
+        if idx < segment::HEADER_SLICES {
+            return false;
+        }
         if (*seg).kind == SegmentKind::Huge {
             return true;
         }
+        if idx >= (*seg).next_free_slice as usize {
+            return false;
+        }
         let pg = page_of(seg, p.cast_mut());
+        debug_assert!(
+            !pg.is_null(),
+            "heap_check_owned: carved slice with no owner entry"
+        );
         (*pg).block_size > 0
     }
 }

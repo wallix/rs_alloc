@@ -613,3 +613,40 @@ fn zalloc_aligned_at_short_tail_stays_in_its_block() {
         rs_alloc::init::heap_destroy(h);
     }
 }
+
+/// The heap owns the returned blocks. Normal and Huge headers and uncarved
+/// normal slices have no owning page.
+#[test]
+fn heap_check_owned_rejects_header_and_uncarved_slices() {
+    use rs_alloc::alloc::{free, heap_check_owned, heap_malloc};
+    use rs_alloc::segment::segment_of;
+    use rs_alloc::types::{LARGE_OBJ_SIZE_MAX, SEGMENT_SIZE, SEGMENT_SLICE_SIZE};
+    let h = rs_alloc::init::create_heap(0, true, -1);
+    // SAFETY: this thread owns the heap and uses the probe addresses only
+    // for ownership queries.
+    unsafe {
+        let p = heap_malloc(h, 100);
+        assert!(heap_check_owned(h, p));
+        let seg = segment_of(p).addr();
+        for probe in [
+            seg + 8,
+            seg + SEGMENT_SLICE_SIZE - 1,
+            seg + SEGMENT_SIZE - 8,
+        ] {
+            assert!(
+                !heap_check_owned(h, p.with_addr(probe)),
+                "{probe:#x} (segment {seg:#x}) claimed owned"
+            );
+        }
+        let q = heap_malloc(h, LARGE_OBJ_SIZE_MAX + 1);
+        assert!(!q.is_null());
+        assert!(heap_check_owned(h, q));
+        let hseg = segment_of(q).addr();
+        assert!(
+            !heap_check_owned(h, q.with_addr(hseg + 8)),
+            "huge segment {hseg:#x} header claimed owned"
+        );
+        free(q);
+        rs_alloc::init::heap_destroy(h);
+    }
+}

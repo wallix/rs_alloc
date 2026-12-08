@@ -328,6 +328,14 @@ run_case "fresh-zero aligned_at block is zeroed within its extent" \
   's/usable_size\(p\)\.min\(size_of::<usize>\(\)\)/size_of::<usize>()/' \
   "--test alloc_core zalloc_aligned_at_short_tail"
 
+# --- heap_check_owned header check ------------------------------------------
+# A normal header can trip the page_of debug assertion. The Huge shortcut
+# would claim its header.
+run_case "heap_check_owned rejects header and uncarved slices" \
+  "crates/rs_alloc/src/alloc.rs" \
+  's/        if idx < segment::HEADER_SLICES \{\n            return false;\n        \}\n//' \
+  "--test alloc_core heap_check_owned"
+
 # --- a guarded object starts MAX_ALIGN_SIZE-aligned -------------------------
 # Placed at `guard - size`, malloc(13) returns an odd address.
 run_case "a guarded object is aligned against its guard" \
