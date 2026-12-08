@@ -305,6 +305,7 @@ dependencies = [
 name = "rs_alloc-override"
 version = "2.7.0"
 dependencies = [
+ "libc",
  "rs_alloc",
  "rs_alloc-ffi",
 ]

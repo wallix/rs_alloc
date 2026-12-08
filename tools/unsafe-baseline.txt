@@ -21,5 +21,5 @@
     15  crates/rs_alloc_bench/src/kernels.rs
     14  crates/rs_alloc_bench/src/replay.rs
    358  crates/rs_alloc_ffi/src/lib.rs
-    57  crates/rs_alloc_override/src/lib.rs
+    75  crates/rs_alloc_override/src/lib.rs
     26  crates/rs_alloc_wasm/src/lib.rs

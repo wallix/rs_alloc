@@ -19,5 +19,9 @@ crate-type = ["cdylib", "rlib"]
 rs_alloc = { path = "../rs_alloc" }
 rs_alloc-ffi = { path = "../rs_alloc_ffi" }
 
+# `tests/preload.rs` looks the exports up with `dlsym` in a preloaded child.
+[target.'cfg(unix)'.dev-dependencies]
+libc = { version = "0.2", default-features = false }
+
 [lints]
 workspace = true

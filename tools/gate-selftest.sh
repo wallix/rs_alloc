@@ -412,6 +412,24 @@ run_case "a refused allocation sets errno" \
   's/\n    #\[cfg\(all\(unix, not\(miri\)\)\)\]\n    sys::set_errno\(code\);//' \
   "--test errno"
 
+# This override's throwing new_impl aborts when its retry fails.
+run_case "the override's nothrow new returns null" \
+  "crates/rs_alloc_override/src/lib.rs" \
+  's/alloc::malloc_or_with::<NothrowOom>\(size\)\.cast\(\)/rs_alloc_ffi::new_impl(size)/' \
+  "--test preload" "" "-p rs_alloc-override"
+
+# Hiding the export lets libstdc++'s nothrow new call our throwing new.
+run_case "the override exports nothrow new over libstdc++'s" \
+  "crates/rs_alloc_override/src/lib.rs" \
+  's/export_name = "_ZnwmRKSt9nothrow_t"/export_name = "_ZnwmRKSt9nothrow_t_gone"/' \
+  "--test preload" "" "-p rs_alloc-override"
+
+# Without the aliases, libc.so.6 supplies __libc_malloc.
+run_case "the override exports glibc's __libc_* aliases" \
+  "crates/rs_alloc_override/src/lib.rs" \
+  's/#\[cfg\(all\(target_os = "linux", target_env = "gnu"\)\)\]\n    mod glibc/#[cfg(any())]\n    mod glibc/' \
+  "--test preload" "" "-p rs_alloc-override"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

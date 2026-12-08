@@ -162,6 +162,93 @@ mod unix_override {
         rs_alloc_ffi::new_impl(size)
     }
 
+    // libstdc++ implements nothrow new by catching exceptions from throwing
+    // new. Our throwing new aborts on OOM, so the nothrow overloads need
+    // their own handlers. Upstream's `mi_new_nothrow` and
+    // `mi_new_aligned_nothrow` use the `std::get_new_handler` loop. These
+    // exports skip that loop and ignore the reference to the empty tag type.
+
+    /// Static dispatch lets the cold path call [`new_nothrow_oom`] directly
+    /// and preserves throwing new's allocate-test-return success path.
+    struct NothrowOom;
+
+    impl alloc::OnOom for NothrowOom {
+        #[inline(always)]
+        fn on_oom(size: usize) -> *mut u8 {
+            new_nothrow_oom(size)
+        }
+    }
+
+    /// Like the throwing form's `new_oom`, collect once and retry.
+    /// Return null if the retry fails.
+    #[cold]
+    #[inline(never)]
+    fn new_nothrow_oom(size: usize) -> *mut u8 {
+        alloc::collect(true);
+        alloc::malloc(size)
+    }
+
+    /// A retry cannot satisfy a non-power-of-two alignment. Otherwise,
+    /// collect once and retry. The throwing aligned form aborts without
+    /// collecting.
+    #[cold]
+    #[inline(never)]
+    fn new_aligned_nothrow_oom(size: usize, align: usize) -> *mut u8 {
+        if !align.is_power_of_two() {
+            return core::ptr::null_mut();
+        }
+        alloc::collect(true);
+        alloc::malloc_aligned(size, align)
+    }
+
+    #[inline]
+    fn new_nothrow(size: usize) -> *mut c_void {
+        alloc::malloc_or_with::<NothrowOom>(size).cast()
+    }
+
+    /// Aligned nothrow calls are rare enough to skip `new_aligned_impl`'s
+    /// power-of-two fast path.
+    #[inline]
+    fn new_aligned_nothrow(size: usize, align: usize) -> *mut c_void {
+        let p = alloc::malloc_aligned(size, align);
+        if p.is_null() {
+            return new_aligned_nothrow_oom(size, align).cast();
+        }
+        p.cast()
+    }
+
+    /// `operator new(size_t, const std::nothrow_t&)`.
+    #[unsafe(export_name = "_ZnwmRKSt9nothrow_t")]
+    pub extern "C" fn cpp_new_nothrow(size: usize, _tag: *const c_void) -> *mut c_void {
+        new_nothrow(size)
+    }
+
+    /// `operator new[](size_t, const std::nothrow_t&)`.
+    #[unsafe(export_name = "_ZnamRKSt9nothrow_t")]
+    pub extern "C" fn cpp_new_arr_nothrow(size: usize, _tag: *const c_void) -> *mut c_void {
+        new_nothrow(size)
+    }
+
+    /// `operator new(size_t, align_val_t, const std::nothrow_t&)`.
+    #[unsafe(export_name = "_ZnwmSt11align_val_tRKSt9nothrow_t")]
+    pub extern "C" fn cpp_new_aligned_nothrow(
+        size: usize,
+        align: usize,
+        _tag: *const c_void,
+    ) -> *mut c_void {
+        new_aligned_nothrow(size, align)
+    }
+
+    /// `operator new[](size_t, align_val_t, const std::nothrow_t&)`.
+    #[unsafe(export_name = "_ZnamSt11align_val_tRKSt9nothrow_t")]
+    pub extern "C" fn cpp_new_arr_aligned_nothrow(
+        size: usize,
+        align: usize,
+        _tag: *const c_void,
+    ) -> *mut c_void {
+        new_aligned_nothrow(size, align)
+    }
+
     /// `operator delete(void*)`.
     ///
     /// # Safety
@@ -278,5 +365,83 @@ mod unix_override {
         // so carrying the body beats a call through the outlined one. C++
         // programs reach the allocator through here, not through `free`.
         unsafe { alloc::free_inline(p.cast()) }
+    }
+
+    /// Allocation aliases from mimalloc's `alloc-override.c`. Programs and
+    /// hooks can call `__libc_*` directly to bypass an interposer. Forwarding
+    /// those calls keeps allocations on the same heap as the override's
+    /// `free`. Calls bound inside glibc stay there.
+    ///
+    /// The override omits `__libc_cfree`. glibc 2.26 removed the public
+    /// `cfree` interface.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    mod glibc {
+        use super::{alloc, c_int, c_void};
+
+        /// `__libc_malloc`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __libc_malloc(size: usize) -> *mut c_void {
+            alloc::malloc(size).cast()
+        }
+
+        /// `__libc_calloc`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __libc_calloc(count: usize, size: usize) -> *mut c_void {
+            alloc::calloc(count, size).cast()
+        }
+
+        /// `__libc_realloc`.
+        ///
+        /// # Safety
+        /// libc contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn __libc_realloc(p: *mut c_void, newsize: usize) -> *mut c_void {
+            // SAFETY: forwarded libc contract.
+            unsafe { alloc::realloc(p.cast(), newsize).cast() }
+        }
+
+        /// `__libc_free`.
+        ///
+        /// # Safety
+        /// libc contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn __libc_free(p: *mut c_void) {
+            // SAFETY: forwarded libc contract.
+            unsafe { alloc::free(p.cast()) }
+        }
+
+        /// `__libc_memalign`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __libc_memalign(align: usize, size: usize) -> *mut c_void {
+            alloc::malloc_aligned_c(align, size).cast()
+        }
+
+        /// `__libc_valloc`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __libc_valloc(size: usize) -> *mut c_void {
+            alloc::malloc_aligned(size, rs_alloc::os::page_size()).cast()
+        }
+
+        /// `__libc_pvalloc`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __libc_pvalloc(size: usize) -> *mut c_void {
+            let ps = rs_alloc::os::page_size();
+            alloc::malloc_aligned(rs_alloc::os::page_align_up(size), ps).cast()
+        }
+
+        /// mimalloc exports this spelling for `posix_memalign`. glibc
+        /// exports only the public spelling.
+        ///
+        /// # Safety
+        /// libc contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn __posix_memalign(
+            out: *mut *mut c_void,
+            align: usize,
+            size: usize,
+        ) -> c_int {
+            // SAFETY: forwarded libc contract.
+            unsafe { rs_alloc_ffi::posix_memalign_impl(out, align, size) }
+        }
     }
 }
