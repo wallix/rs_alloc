@@ -248,8 +248,9 @@ pub struct Heap {
     /// conservative direction (it falls back to the behaviour that has always
     /// shipped).
     pub saw_remote_free: bool,
-    /// The heartbeat found a deferred-free hook registered: fire it at the
-    /// next allocation entry, BEFORE that entry forms `&mut Heap`. Firing it
+    /// A heartbeat found a deferred-free hook, or a first draw under `secure`
+    /// found a pending weak-seed warning. Run callbacks outside the heap
+    /// borrow, after unlocking on the shared heap. Firing the hook
     /// from the heartbeat itself ran the user's hook while `&mut self` was
     /// live, and a hook that allocates re-entered this heap through a raw
     /// pointer under that protected borrow: undefined behaviour (Miri,
@@ -428,6 +429,18 @@ impl Heap {
         };
     }
 
+    /// After this stream's first draw, check for a process-wide warning.
+    /// Defer [`crate::random::report_weak_seed`] until this borrow ends so
+    /// the output hook can allocate.
+    #[cfg(feature = "secure")]
+    #[cold]
+    #[inline(never)]
+    fn after_first_draw(&mut self) {
+        if crate::random::weak_seed_pending() {
+            self.deferred_due = true;
+        }
+    }
+
     /// Draws a roughly uniform countdown offset in `[0, n)` for positive `n`.
     ///
     /// Seeded draws use Lemire's multiply-shift, as in
@@ -435,7 +448,14 @@ impl Heap {
     /// At rate one, SplitMix64 still advances and the offset is zero.
     fn guarded_below(&mut self, n: usize) -> usize {
         if !self.guarded_seeded {
-            return self.rng.below(n);
+            #[cfg(feature = "secure")]
+            let seeded = self.rng.is_seeded();
+            let r = self.rng.below(n);
+            #[cfg(feature = "secure")]
+            if !seeded {
+                self.after_first_draw();
+            }
+            return r;
         }
         self.guarded_seed = self.guarded_seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.guarded_seed;
@@ -1213,7 +1233,11 @@ impl Heap {
             {
                 // Fresh per-page keys: an attacker who learns one page's
                 // encoding cannot steer another.
+                let seeded = self.rng.is_seeded();
                 (*p).keys = [self.rng.next_usize() | 1, self.rng.next_usize()];
+                if !seeded {
+                    self.after_first_draw();
+                }
             }
             page_set_flag(p, XFLAG_NORMAL);
             self.stats.pages_fresh += 1;

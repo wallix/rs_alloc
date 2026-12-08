@@ -206,8 +206,8 @@ pub(crate) fn try_alloc(size: usize, zero: bool) -> Option<*mut u8> {
             } else {
                 h.malloc(size).0
             };
-            // The deferred-free hook must not run under the lock: it may
-            // allocate. Take the flag and fire it after unlocking.
+            // Either callback can allocate. Take the flag under the lock and
+            // handle the weak-seed warning and deferred-free hook after unlocking.
             let due = core::mem::take(&mut h.deferred_due);
             (p, due)
         })
@@ -219,6 +219,8 @@ pub(crate) fn try_alloc(size: usize, zero: bool) -> Option<*mut u8> {
     #[cfg(all(unix, not(miri)))]
     crate::fork::register_once();
     if due {
+        #[cfg(feature = "secure")]
+        crate::random::report_weak_seed();
         crate::options::deferred_free(false);
     }
     if p.is_null() {

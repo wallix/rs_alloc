@@ -384,6 +384,13 @@ run_case "secure aborts a local free of a block on the cross-thread chain" \
   "--test double_free double_free_with_live_neighbour_aborts" "" \
   "-p rs_alloc --features secure"
 
+# Suppress the weak-seed warning. The output hook must see one message.
+run_case "secure reports a weak seed through the output hook" \
+  "crates/rs_alloc/src/random.rs" \
+  's/        crate::options::warning\(\n            "rs_alloc: warning: unable/        core::mem::drop::<\&str>(\n            "rs_alloc: warning: unable/' \
+  "--lib random::tests::weak_seed::weak_seed_is_reported_once_after_the_draw" "" \
+  "-p rs_alloc --features secure"
+
 # A retained link leaks to the caller and triggers a list scan on free if
 # the caller leaves the first word untouched.
 run_case "secure clears a popped block's link" \

@@ -97,6 +97,10 @@ jobs:
             RUSTFLAGS="--cfg ra_shared_light_heap $flags" cargo clippy -p rs_alloc --all-targets -- -D warnings
             echo "::endgroup::"
           done
+      # Build the secure warning path that runs after the shared heap unlocks.
+      - name: test (shared light heap, secure weak-seed report)
+        shell: bash
+        run: RUSTFLAGS="--cfg ra_shared_light_heap" cargo test -p rs_alloc --lib --features secure random
 
   # H-06/H-08/H-09: the supply-chain gate — policy (deny) + advisories (audit)
   # on every PR, tools version-pinned so the gate itself is reproducible.

@@ -693,10 +693,13 @@ unsafe fn fire_deferred_if_due(h: *mut crate::heap::Heap) {
 
 /// The hook call itself, out of line and cold: it is an indirect call that is
 /// almost never reached, and inlined it would cost every entry's register
-/// allocation.
+/// allocation. Under `secure`, a pending weak-seed warning can also make
+/// this entry due.
 #[cold]
 #[inline(never)]
 fn fire_deferred_now() {
+    #[cfg(feature = "secure")]
+    crate::random::report_weak_seed();
     crate::options::deferred_free(false);
 }
 

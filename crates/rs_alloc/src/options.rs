@@ -15,16 +15,18 @@
 //!
 //! | option | effect |
 //! |---|---|
-//! | `show_errors` (0) | print error codes to stderr when no error hook is registered |
+//! | `show_errors` (0) | send warnings and unhandled error codes to the output hook, or to stderr with `std` |
+//! | `verbose` (2) | send warnings through the same output path without counting them |
 //! | `purge_decommits` (5) | purge by decommit (on) or by reset (off) |
 //! | `purge_delay` (15) | milliseconds a freed span of at least two slices (128 KiB), or a chunk returned to an arena, stays resident before it is purged: `> 0` (default 10 on Windows and Unix, as upstream) purges once it has stayed free that long (checked on the segment's later span frees and on each collect; a forced collect purges at once), `0` purges at once, `< 0` never purges (the default where purging is a no-op). |
+//! | `max_warnings` (20) | with `show_errors`, a nonnegative `N` admits the first `N + 1` warnings. Negative values allow unlimited warnings |
 //! | `arena_reserve` (23) | size of the arena reservation (KiB) |
 //! | `disallow_arena_alloc` (27) | never place segments in the arena |
 //! | `guarded_min` / `guarded_max` (30, 31) | size bounds for guard-page sampling |
 //! | `guarded_sample_rate` / `guarded_sample_seed` (33, 34) | guard-page sampling |
 //! | `generic_collect` (36) | generic-path trips between automatic collects |
 //!
-//! The other 28 have NO effect, including `show_stats`, `verbose`,
+//! The other 26 have no effect, including `show_stats`,
 //! `eager_commit`, `arena_eager_commit`, `eager_commit_delay`,
 //! `reserve_os_memory`, `abandoned_page_purge` (an abandoned segment's free
 //! spans are always purged; see `segment::purge_free_spans`), `retry_on_oom`,
@@ -207,7 +209,7 @@ mod honoured_tests {
     use super::{GENERIC_COLLECT, OPTION_COUNT};
 
     /// The options the allocator actually reads: the module docs' table.
-    const HONOURED: [usize; 10] = [0, 5, 15, 23, 27, 30, 31, 33, 34, GENERIC_COLLECT];
+    const HONOURED: [usize; 12] = [0, 2, 5, 15, 20, 23, 27, 30, 31, 33, 34, GENERIC_COLLECT];
 
     /// Every option index read in `src/`, by call shape: `get(N)`,
     /// `is_enabled(N)`, `get_size(N)`, plus the named `GENERIC_COLLECT`.
@@ -1156,6 +1158,28 @@ pub fn error(err: i32) {
         let mut buf = [0u8; 32];
         out_fmt(render_error(&mut buf, err));
     }
+}
+
+/// Warning attempts counted under `show_errors` with a nonnegative limit.
+static WARNINGS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Send a whole line through [`out_fmt`] using upstream's `_mi_warning_message`
+/// rules. `verbose` bypasses the count. With `show_errors`, the count before
+/// increment must be at most `max_warnings`, so a limit of zero admits one
+/// line. A negative limit admits every line. The default keeps `LD_PRELOAD`
+/// programs quiet.
+pub fn warning(msg: &str) {
+    if !is_enabled(2) {
+        if !is_enabled(0) {
+            return;
+        }
+        let max = get(20); // max_warnings
+        // Relaxed: the counter only rations messages; it publishes nothing.
+        if max >= 0 && WARNINGS.fetch_add(1, Ordering::Relaxed) as u64 > max as u64 {
+            return;
+        }
+    }
+    out_fmt(msg);
 }
 
 #[cfg(test)]

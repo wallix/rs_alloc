@@ -13,7 +13,7 @@
     37  crates/rs_alloc/src/prim/unix.rs
      6  crates/rs_alloc/src/prim/wasm.rs
     36  crates/rs_alloc/src/prim/windows.rs
-     2  crates/rs_alloc/src/random.rs
+     4  crates/rs_alloc/src/random.rs
    156  crates/rs_alloc/src/segment.rs
      8  crates/rs_alloc/src/shared_light.rs
      3  crates/rs_alloc/src/stats.rs

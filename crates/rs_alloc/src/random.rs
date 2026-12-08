@@ -6,6 +6,8 @@
 //! clock, addresses and thread id; the seed path is documented per platform
 //! so `secure` builds can state what they rest on.
 
+#[cfg(feature = "secure")]
+use core::sync::atomic::AtomicU8;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// A ChaCha8 stream. Not `Sync`: each heap owns one (no sharing, no locks).
@@ -64,15 +66,24 @@ impl Random {
     /// Seed from OS entropy plus environmental mixing.
     pub fn reseed(&mut self) {
         let mut key = [0u32; 8];
-        if !os_entropy(&mut key) {
+        #[cfg(test)]
+        let refused = tests::FORCE_WEAK_SEED.load(Ordering::Relaxed) || !os_entropy(&mut key);
+        #[cfg(not(test))]
+        let refused = !os_entropy(&mut key);
+        if refused {
             // Fallback mixing: clock, a stack address, a heap-ish address,
             // thread id, and a global counter (documented weaker path).
+            // Fork siblings can share the stack address, thread ID and counter
+            // value, leaving only the clock to distinguish their keys. A
+            // child also inherits its parent's warning state.
             // `AtomicUsize`, not `AtomicU64`: this is a seed-mixing counter,
             // not a value with a width contract, and 32-bit RISC-V / Xtensa
             // have no 64-bit atomic (P3 of `docs/plans/small-metal.md`). The
             // constant is the golden ratio truncated to the target's word.
             const GOLDEN: usize = 0x9E37_79B9_usize;
             static COUNTER: AtomicUsize = AtomicUsize::new(GOLDEN);
+            #[cfg(feature = "secure")]
+            note_weak_seed();
             let stack = core::ptr::from_ref(&key) as usize as u64;
             let mut acc = crate::prim::clock_now()
                 ^ stack.rotate_left(17)
@@ -183,6 +194,90 @@ impl Random {
 impl Default for Random {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// No reportable weak seed recorded.
+#[cfg(feature = "secure")]
+const WEAK_SEED_NONE: u8 = 0;
+/// A weak-seed warning is pending.
+#[cfg(feature = "secure")]
+const WEAK_SEED_PENDING: u8 = 1;
+/// A caller has claimed the warning, even if output is disabled.
+#[cfg(feature = "secure")]
+const WEAK_SEED_REPORTED: u8 = 2;
+
+/// Process-wide weak-seed warning state. Relaxed accesses suffice because
+/// each transition occurs once and publishes no other memory.
+#[cfg(feature = "secure")]
+static WEAK_SEED: AtomicU8 = AtomicU8::new(WEAK_SEED_NONE);
+
+/// Queue a warning when a `secure` build with an OS entropy source falls
+/// back to a weaker free-list key. For example, seccomp can deny `getrandom`
+/// in a chroot without `/dev/urandom`. Allocation can continue in the
+/// sandbox, though the fallback cannot guarantee unpredictable keys. Wasm
+/// and bare-metal builds use the fallback routinely.
+///
+/// A draw can hold `&mut Heap` or the shared heap lock, or occur before
+/// heap installation. [`report_weak_seed`] can call an allocating output
+/// hook, so this path only records the pending warning.
+#[cfg(feature = "secure")]
+fn note_weak_seed() {
+    // Only builds with an OS entropy source report its failure.
+    const HAS_OS_ENTROPY: bool = cfg!(all(
+        not(miri),
+        any(windows, target_os = "linux", all(unix, feature = "std"))
+    ));
+    if HAS_OS_ENTROPY {
+        // Relaxed: see `WEAK_SEED`. A lost race means another thread set it.
+        let _ = WEAK_SEED.compare_exchange(
+            WEAK_SEED_NONE,
+            WEAK_SEED_PENDING,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+}
+
+/// Whether a process-wide warning is pending. A heap checks after its first
+/// draw and sets `Heap::deferred_due` for [`report_weak_seed`].
+#[cfg(feature = "secure")]
+#[inline]
+pub fn weak_seed_pending() -> bool {
+    // Relaxed: see `WEAK_SEED`.
+    WEAK_SEED.load(Ordering::Relaxed) == WEAK_SEED_PENDING
+}
+
+/// Claim one warning attempt per process, even if warning output is disabled.
+/// The allocator calls here before the deferred-free hook, outside the heap
+/// borrow and shared heap lock, so the output hook can allocate.
+///
+/// If a thread only hits its fast path after a weak draw, the warning can
+/// stay pending until another heap handles a due callback.
+#[cfg(feature = "secure")]
+#[cold]
+#[inline(never)]
+pub fn report_weak_seed() {
+    // A registered deferred-free hook can bring every core here on the slow
+    // path. Load first so an idle check needs no exclusive cache line.
+    if !weak_seed_pending() {
+        return;
+    }
+    // Relaxed: see `WEAK_SEED`; the winner claims the warning.
+    if WEAK_SEED
+        .compare_exchange(
+            WEAK_SEED_PENDING,
+            WEAK_SEED_REPORTED,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        )
+        .is_ok()
+    {
+        crate::options::warning(
+            "rs_alloc: warning: unable to use secure randomness; secure \
+             free-list keys are seeded from the clock, a stack address, the \
+             thread id and a counter\n",
+        );
     }
 }
 
@@ -326,6 +421,196 @@ fn os_entropy(_key: &mut [u32; 8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Makes [`Random::reseed`] behave as if the OS refused entropy.
+    pub(super) static FORCE_WEAK_SEED: core::sync::atomic::AtomicBool =
+        core::sync::atomic::AtomicBool::new(false);
+
+    #[cfg(all(feature = "secure", target_os = "linux", not(miri)))]
+    mod weak_seed {
+        use super::FORCE_WEAK_SEED;
+        use crate::{alloc, init, options};
+        use core::ffi::{CStr, c_char, c_void};
+        use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        const MARKER: &str = "RS_ALLOC_WEAK_SEED_TEST_CHILD";
+
+        /// Run only `name` with fresh report state and `env` overrides. Its
+        /// child process must finish `body` successfully within 60 s.
+        fn isolated(name: &str, env: &[(&str, &str)], body: fn()) {
+            if std::env::var_os(MARKER).is_some() {
+                body();
+                return;
+            }
+            let exe = std::env::current_exe().expect("current_exe");
+            let mut cmd = Command::new(exe);
+            // Clear both prefixes for the options under test before applying
+            // the child's overrides.
+            for prefix in ["MIMALLOC_", "RS_ALLOC_"] {
+                for name in [
+                    "SHOW_ERRORS",
+                    "VERBOSE",
+                    "MAX_WARNINGS",
+                    "GUARDED_MIN",
+                    "GUARDED_MAX",
+                    "GUARDED_SAMPLE_RATE",
+                    "GUARDED_SAMPLE_SEED",
+                ] {
+                    cmd.env_remove(format!("{prefix}{name}"));
+                }
+            }
+            let mut c = cmd
+                .env(MARKER, "1")
+                .envs(env.iter().copied())
+                .args(["--exact", name, "--test-threads=1", "--nocapture"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn child");
+            // Drain stderr concurrently so a full pipe cannot stall the child.
+            let mut pipe = c.stderr.take().expect("child stderr");
+            let drain = std::thread::spawn(move || {
+                let mut err = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut err); // best effort: diagnostics only
+                err
+            });
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let status = loop {
+                if let Some(s) = c.try_wait().expect("wait child") {
+                    break s;
+                }
+                if Instant::now() > deadline {
+                    let _ = c.kill(); // already dead is fine: the test fails either way
+                    let _ = c.wait();
+                    panic!("{name}: the test process hung");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let err = drain.join().expect("stderr drain");
+            assert!(
+                status.success(),
+                "{name}: the test process failed: {status}\n{}",
+                String::from_utf8_lossy(&err)
+            );
+        }
+
+        static MESSAGES: AtomicUsize = AtomicUsize::new(0);
+        static OTHER_LINES: AtomicUsize = AtomicUsize::new(0);
+        static SAW_INSTALLED_HEAP: AtomicBool = AtomicBool::new(true);
+        static SAW_SEEDED_STREAM: AtomicBool = AtomicBool::new(true);
+        static HOOK_MALLOC_OK: AtomicBool = AtomicBool::new(true);
+        static HOOK_HEAP: AtomicUsize = AtomicUsize::new(0);
+
+        /// Record the calling thread's heap state and allocate from the hook.
+        /// The C ABI callback must return without unwinding.
+        extern "C" fn hook(msg: *const c_char, _arg: *mut c_void) {
+            let hb = init::heap_box_fast();
+            let installed = hb != init::empty_heap_box_ptr();
+            // SAFETY: `msg` is the NUL-terminated line `out_fmt` passes. `hb`
+            // is read raw: when installed it is this thread's live heap box,
+            // which nothing else borrows once the report waits for the next
+            // allocation entry. The block from `malloc` is freed at once.
+            let (text, seeded, ok) = unsafe {
+                let text = CStr::from_ptr(msg).to_bytes();
+                let seeded = installed && (*(*hb).heap.get()).rng.is_seeded();
+                let p = alloc::malloc(48);
+                let ok = !p.is_null();
+                alloc::free(p);
+                (text, seeded, ok)
+            };
+            let needle: &[u8] = b"unable to use secure randomness";
+            if !text.windows(needle.len()).any(|w| w == needle) {
+                OTHER_LINES.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            MESSAGES.fetch_add(1, Ordering::SeqCst);
+            SAW_INSTALLED_HEAP.fetch_and(installed, Ordering::SeqCst);
+            SAW_SEEDED_STREAM.fetch_and(seeded, Ordering::SeqCst);
+            HOOK_MALLOC_OK.fetch_and(ok, Ordering::SeqCst);
+            HOOK_HEAP.store(hb as usize, Ordering::SeqCst);
+        }
+
+        /// Force a weak first draw and later allocation misses across size
+        /// classes on two fresh threads. Return each thread's heap box.
+        fn run() -> [usize; 2] {
+            FORCE_WEAK_SEED.store(true, Ordering::SeqCst);
+            options::register_output(Some(hook), core::ptr::null_mut());
+            let work = || {
+                let mut blocks = Vec::new();
+                for size in (16..=8192).step_by(16) {
+                    blocks.push(alloc::malloc(size) as usize);
+                }
+                for p in blocks {
+                    // SAFETY: each block came from `malloc` above, freed once.
+                    unsafe { alloc::free(p as *mut u8) };
+                }
+                init::heap_box_fast() as usize
+            };
+            let a = std::thread::spawn(work).join().expect("thread");
+            let b = std::thread::spawn(work).join().expect("thread");
+            options::register_output(None, core::ptr::null_mut());
+            [a, b]
+        }
+
+        fn check_reported_once(heaps: [usize; 2]) {
+            assert_eq!(MESSAGES.load(Ordering::SeqCst), 1, "reported once");
+            assert!(
+                SAW_INSTALLED_HEAP.load(Ordering::SeqCst),
+                "the hook ran before the thread's heap was installed"
+            );
+            assert!(
+                SAW_SEEDED_STREAM.load(Ordering::SeqCst),
+                "the hook ran inside the heap's reseed"
+            );
+            assert!(HOOK_MALLOC_OK.load(Ordering::SeqCst), "hook malloc failed");
+            assert_eq!(
+                HOOK_HEAP.load(Ordering::SeqCst),
+                heaps[0],
+                "the hook saw a heap other than the one its thread kept"
+            );
+        }
+
+        /// The output hook can allocate and sees one warning after `fresh_page`
+        /// releases the heap borrow used to draw the free-list keys.
+        #[test]
+        fn weak_seed_is_reported_once_after_the_draw() {
+            isolated(
+                "random::tests::weak_seed::weak_seed_is_reported_once_after_the_draw",
+                &[("MIMALLOC_SHOW_ERRORS", "1")],
+                || check_reported_once(run()),
+            );
+        }
+
+        /// Guarded sampling draws during heap creation. The warning waits for
+        /// installation so the hook's `malloc` reuses the thread's heap.
+        #[test]
+        fn weak_seed_during_heap_creation_is_reported_after_install() {
+            isolated(
+                "random::tests::weak_seed::weak_seed_during_heap_creation_is_reported_after_install",
+                &[
+                    ("MIMALLOC_SHOW_ERRORS", "1"),
+                    ("MIMALLOC_GUARDED_MAX", "64"),
+                ],
+                || check_reported_once(run()),
+            );
+        }
+
+        /// Like upstream's warnings, silent without `show_errors` or `verbose`.
+        #[test]
+        fn weak_seed_warning_is_silent_by_default() {
+            isolated(
+                "random::tests::weak_seed::weak_seed_warning_is_silent_by_default",
+                &[],
+                || {
+                    run();
+                    assert_eq!(MESSAGES.load(Ordering::SeqCst), 0);
+                },
+            );
+        }
+    }
 
     #[test]
     fn stream_is_deterministic_and_varied() {
