@@ -20,6 +20,7 @@ use crate::page::{
     Block, DelayedList, Page, XFLAG_DELAYED, XFLAG_NORMAL, block_next, page_all_free, page_collect,
     page_collect_and_set_flag, page_extend, page_pop, page_push_local, page_set_flag, pflags,
 };
+use crate::prim::{EINVAL, ENOMEM};
 use crate::segment::{
     self, Segment, SegmentKind, huge_free, page_area, segment_of, span_alloc, span_free,
 };
@@ -28,6 +29,13 @@ use crate::types::{
     MEDIUM_PAGE_SLICES, SEGMENT_SLICE_SIZE, SMALL_OBJ_SIZE_MAX, SMALL_SIZE_MAX, SMALL_WSIZE_MAX,
     wsize_from_size,
 };
+
+/// Report an alignment or placement error detected by the heap.
+#[cold]
+fn refused(code: i32) -> (*mut u8, bool) {
+    crate::prim::set_errno(code);
+    (ptr::null_mut(), false)
+}
 
 /// Largest bin index actually reachable from a size (rest are M3 large pages).
 pub const MAX_NORMAL_BIN: usize = bins_max();
@@ -690,6 +698,16 @@ impl Heap {
         unsafe { self.collect_inner(true, true) };
         let r = self.malloc_generic_once(size);
         IN_OOM_RETRY.with(|c| c.set(false));
+        // After a shared light heap miss, the thread retries on its own heap.
+        #[cfg(ra_shared_light_heap)]
+        let final_null = !crate::shared_light::in_shared();
+        #[cfg(not(ra_shared_light_heap))]
+        let final_null = true;
+        if r.0.is_null() && final_null {
+            // An unrepresentable mapping size or a full exclusive arena can
+            // exhaust both attempts without a system call setting ENOMEM.
+            crate::prim::set_errno(ENOMEM);
+        }
         r
     }
 
@@ -1686,8 +1704,11 @@ impl Heap {
         align: usize,
         offset: usize,
     ) -> (*mut u8, bool) {
-        if !align.is_power_of_two() || align > crate::types::SEGMENT_SIZE / 2 {
-            return (ptr::null_mut(), false);
+        if !align.is_power_of_two() {
+            return refused(EINVAL); // glibc's `aligned_alloc`
+        }
+        if align > crate::types::SEGMENT_SIZE / 2 {
+            return refused(ENOMEM);
         }
         if align <= 8 && offset == 0 {
             return self.malloc(size);
@@ -1727,13 +1748,13 @@ impl Heap {
         self.stats.generic += 1;
         // Huge sizes get exact placement in a dedicated segment.
         if size > LARGE_OBJ_SIZE_MAX {
-            return self.huge_alloc(size, align, offset);
+            return self.huge_alloc_aligned(size, align, offset);
         }
         // Oversize-and-adjust: allocate size + align - 1, hand out the first
         // interior position satisfying the constraint.
         let oversize = size.max(1) + align - 1;
         if oversize > LARGE_OBJ_SIZE_MAX {
-            return self.huge_alloc(size, align, offset);
+            return self.huge_alloc_aligned(size, align, offset);
         }
         let (block, is_zero) = self.malloc(oversize);
         if block.is_null() {
@@ -1744,12 +1765,12 @@ impl Heap {
         let Some(addr) = bins::aligned_at_from(block.addr(), offset, align) else {
             // SAFETY: `block` was just allocated on this thread and has not escaped.
             unsafe { self.free_local(block) };
-            return (ptr::null_mut(), false);
+            return refused(ENOMEM);
         };
         if addr < block.addr() {
             // SAFETY: as the overflow arm — block is ours and has not escaped.
             unsafe { self.free_local(block) };
-            return (ptr::null_mut(), false);
+            return refused(ENOMEM);
         }
         let p = block.with_addr(addr);
         debug_assert!((p.addr() + offset).is_multiple_of(align));
@@ -1765,6 +1786,16 @@ impl Heap {
         }
         // A fresh-zero block is zero at every interior position too.
         (p, is_zero)
+    }
+
+    /// The aligned path calls [`Heap::huge_alloc`] without a reclaim retry,
+    /// so a null result reports ENOMEM here.
+    fn huge_alloc_aligned(&mut self, size: usize, align: usize, offset: usize) -> (*mut u8, bool) {
+        let r = self.huge_alloc(size, align, offset);
+        if r.0.is_null() {
+            crate::prim::set_errno(ENOMEM);
+        }
+        r
     }
 
     /// Natural-fit requests rely on the bin's block alignment. Guarded

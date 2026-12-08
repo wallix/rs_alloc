@@ -406,6 +406,12 @@ run_case "secure bounds each delayed-list link" \
   "--test secure corrupted_delayed_link_aborts" "" \
   "-p rs_alloc --features secure"
 
+# Without the store, a refused allocation returns null with `errno` as it was.
+run_case "a refused allocation sets errno" \
+  "crates/rs_alloc/src/prim/mod.rs" \
+  's/\n    #\[cfg\(all\(unix, not\(miri\)\)\)\]\n    sys::set_errno\(code\);//' \
+  "--test errno"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

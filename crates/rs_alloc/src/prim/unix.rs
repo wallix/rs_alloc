@@ -13,20 +13,54 @@ use core::ptr;
 
 use super::{Alloc, MemConfig, PrimError, TlsDtor, align_up};
 
+// Each libc names its thread-local errno accessor differently. On other
+// Unix targets, get_errno returns None, errno falls back to EPERM, and
+// set_errno skips the write.
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+use libc::___errno as errno_slot;
+#[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
+use libc::__errno as errno_slot;
+#[cfg(any(target_os = "linux", target_os = "dragonfly"))]
+use libc::__errno_location as errno_slot;
+#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+use libc::__error as errno_slot;
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "android",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "illumos",
+    target_os = "solaris",
+)))]
+unsafe fn errno_slot() -> *mut libc::c_int {
+    ptr::null_mut()
+}
+
 fn errno() -> PrimError {
-    // SAFETY: __errno_location/__error return a valid thread-local pointer.
-    #[cfg(target_os = "linux")]
+    get_errno().map_or(1, |e| e as PrimError) // 1: EPERM stand-in
+}
+
+/// The calling thread's `errno`, where an accessor is bound.
+pub(super) fn get_errno() -> Option<i32> {
+    // SAFETY: `errno_slot` takes no arguments and returns the calling
+    // thread's valid errno slot, or null where none is bound.
     unsafe {
-        *libc::__errno_location() as PrimError
+        let slot = errno_slot();
+        if slot.is_null() { None } else { Some(*slot) }
     }
-    #[cfg(target_os = "macos")]
-    // SAFETY: as above; `__error` is Apple's name for the same accessor.
+}
+
+/// Set the calling thread's `errno`, for a C caller of a failed allocation.
+pub(super) fn set_errno(code: i32) {
+    // SAFETY: as in `get_errno`.
     unsafe {
-        *libc::__error() as PrimError
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        1 // EPERM stand-in; refine per-OS as targets are added
+        let slot = errno_slot();
+        if !slot.is_null() {
+            *slot = code;
+        }
     }
 }
 

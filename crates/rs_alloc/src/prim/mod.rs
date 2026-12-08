@@ -261,6 +261,38 @@ pub fn thread_id() -> usize {
     sys::thread_id()
 }
 
+/// Allocation error codes shared by the supported Unix targets.
+pub const ENOMEM: i32 = 12;
+/// See [`ENOMEM`].
+pub const EINVAL: i32 = 22;
+
+/// Read the calling thread's C `errno` on Linux, Android, Apple targets,
+/// FreeBSD, DragonFly, NetBSD, OpenBSD, illumos, and Solaris. Return zero
+/// under Miri and on other targets, including Windows.
+#[inline]
+pub fn errno() -> i32 {
+    #[cfg(all(unix, not(miri)))]
+    {
+        sys::get_errno().unwrap_or(0)
+    }
+    #[cfg(not(all(unix, not(miri))))]
+    {
+        0
+    }
+}
+
+/// Set the calling thread's C `errno` on the targets where [`errno`] reads
+/// it. Writes have no effect elsewhere or under Miri.
+///
+/// Allocation failures can precede a system call when `count * size`
+/// overflows, the alignment is invalid, or the size exceeds any mapping.
+#[inline]
+#[cfg_attr(not(all(unix, not(miri))), allow(unused_variables))]
+pub fn set_errno(code: i32) {
+    #[cfg(all(unix, not(miri)))]
+    sys::set_errno(code);
+}
+
 /// Monotonic clock in nanoseconds (purge delays, stats).
 pub fn clock_now() -> u64 {
     sys::clock_now()

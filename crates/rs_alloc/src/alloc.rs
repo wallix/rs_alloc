@@ -12,6 +12,7 @@ use core::sync::atomic::Ordering;
 use crate::heap::Heap;
 use crate::init;
 use crate::page::{Block, Page, pflags, remote_free};
+use crate::prim::ENOMEM;
 use crate::segment::{self, Segment, SegmentKind, page_of, segment_of};
 use crate::types::{BIN_HUGE, SMALL_SIZE_MAX};
 
@@ -717,7 +718,7 @@ fn malloc_first(size: usize) -> *mut u8 {
         // Heap creation failed (memory exhaustion): the malloc contract on
         // OOM is a null return, never an abort. The TLS slot still holds the
         // sentinel, so a later call retries creation.
-        return ptr::null_mut();
+        return refused(ENOMEM);
     }
     // SAFETY: hb is this thread's live, initialised box.
     unsafe { (*(*hb).heap.get()).malloc_generic(size).0 }
@@ -858,7 +859,7 @@ fn zalloc_first(size: usize) -> *mut u8 {
     }
     let h = my_heap();
     if h.is_null() {
-        return ptr::null_mut(); // heap creation failed: OOM ⇒ null
+        return refused(ENOMEM); // heap creation failed: OOM ⇒ null
     }
     // SAFETY: own live heap.
     unsafe { (*h).zalloc(size) }
@@ -890,6 +891,15 @@ unsafe fn zero_block(p: *mut u8, is_zero: bool) {
     }
 }
 
+/// Set `errno` and return null on `count * size` overflow or heap creation
+/// failure. The `mi_*` exports also use this for overflow.
+#[cold]
+#[inline(never)]
+pub fn refused(code: i32) -> *mut u8 {
+    crate::prim::set_errno(code);
+    ptr::null_mut()
+}
+
 /// `calloc`: overflow-checked `count * size`, zeroed.
 // `#[inline]`, and `zalloc` with it, so the C export (`rs_alloc_override`'s
 // `calloc`) IS the body. Without them the export was one instruction, a jump
@@ -901,7 +911,7 @@ unsafe fn zero_block(p: *mut u8, is_zero: bool) {
 pub fn calloc(count: usize, size: usize) -> *mut u8 {
     match count.checked_mul(size) {
         Some(total) => zalloc(total),
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 
@@ -909,7 +919,7 @@ pub fn calloc(count: usize, size: usize) -> *mut u8 {
 pub fn mallocn(count: usize, size: usize) -> *mut u8 {
     match count.checked_mul(size) {
         Some(total) => malloc(total),
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 
@@ -938,7 +948,7 @@ pub fn malloc_aligned(size: usize, align: usize) -> *mut u8 {
 /// defect as `malloc`'s miss (census 4, vein 3), on the other side of the
 /// call. Here the body is compiled for the registers the values arrive in.
 pub fn malloc_aligned_c(align: usize, size: usize) -> *mut u8 {
-    aligned_at_impl::<false>(size, align, 0)
+    aligned_at_impl::<false, false>(size, align, 0)
 }
 
 /// `mi_malloc_aligned_at(size, alignment, offset)`: returns `p` with
@@ -949,7 +959,7 @@ pub fn malloc_aligned_c(align: usize, size: usize) -> *mut u8 {
 // reverted. The export gains a frame worth more than the check it removes,
 // the same result the `realloc_inline` twin produced.
 pub fn malloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
-    aligned_at_impl::<false>(size, align, offset)
+    aligned_at_impl::<false, false>(size, align, offset)
 }
 
 /// [`malloc_aligned`] for a caller that has ALREADY established that `align`
@@ -965,13 +975,31 @@ pub fn malloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
 #[inline]
 pub unsafe fn malloc_aligned_pow2(size: usize, align: usize) -> *mut u8 {
     debug_assert!(align.is_power_of_two(), "malloc_aligned_pow2: {align}");
-    aligned_at_impl::<true>(size, align, 0)
+    aligned_at_impl::<true, false>(size, align, 0)
 }
 
-/// The aligned fast path; `POW2` skips the power-of-two test for callers that
-/// have proven it.
+/// [`malloc_aligned_pow2`] for `posix_memalign`, which returns errors directly.
+/// The fast peek leaves `errno` alone. The slow path restores it on failure.
+///
+/// # Safety
+/// As [`malloc_aligned_pow2`].
+#[inline]
+pub unsafe fn malloc_aligned_pow2_keep_errno(size: usize, align: usize) -> *mut u8 {
+    debug_assert!(
+        align.is_power_of_two(),
+        "malloc_aligned_pow2_keep_errno: {align}"
+    );
+    aligned_at_impl::<true, true>(size, align, 0)
+}
+
+/// `POW2` skips the power-of-two check when the caller has proved it.
+/// `KEEP_ERRNO` restores `errno` on slow-path failure.
 #[inline(always)]
-fn aligned_at_impl<const POW2: bool>(size: usize, align: usize, offset: usize) -> *mut u8 {
+fn aligned_at_impl<const POW2: bool, const KEEP_ERRNO: bool>(
+    size: usize,
+    align: usize,
+    offset: usize,
+) -> *mut u8 {
     let hb = init::heap_box_fast();
     // SAFETY: raw reads only, exactly as `malloc` does — `hb` may be the
     // shared immortal sentinel, which must never see a `&mut` or a write. Its
@@ -1009,8 +1037,33 @@ fn aligned_at_impl<const POW2: bool>(size: usize, align: usize, offset: usize) -
                 }
             }
         }
-        malloc_aligned_slow(size, align, offset, hb)
+        if KEEP_ERRNO {
+            malloc_aligned_slow_keep_errno(size, align, offset, hb)
+        } else {
+            malloc_aligned_slow(size, align, offset, hb)
+        }
     }
+}
+
+/// Call [`malloc_aligned_slow`] and restore `errno` if it returns null.
+///
+/// # Safety
+/// As [`malloc_aligned_slow`].
+#[cold]
+#[inline(never)]
+unsafe fn malloc_aligned_slow_keep_errno(
+    size: usize,
+    align: usize,
+    offset: usize,
+    hb: *mut init::HeapBox,
+) -> *mut u8 {
+    let saved = crate::prim::errno();
+    // SAFETY: forwarded contract.
+    let p = unsafe { malloc_aligned_slow(size, align, offset, hb) };
+    if p.is_null() {
+        crate::prim::set_errno(saved);
+    }
+    p
 }
 
 /// Everything the aligned peek could not serve. Cold and out of line so the
@@ -1093,7 +1146,7 @@ unsafe fn malloc_aligned_slow(
 fn malloc_aligned_first(size: usize, align: usize, offset: usize) -> *mut u8 {
     let h = my_heap();
     if h.is_null() {
-        return ptr::null_mut(); // heap creation failed: OOM ⇒ null
+        return refused(ENOMEM); // heap creation failed: OOM ⇒ null
     }
     // SAFETY: own heap.
     unsafe {
@@ -1140,7 +1193,7 @@ pub fn zalloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
 fn zalloc_aligned_first(size: usize, align: usize, offset: usize) -> *mut u8 {
     let h = my_heap();
     if h.is_null() {
-        return ptr::null_mut(); // heap creation failed: OOM ⇒ null
+        return refused(ENOMEM); // heap creation failed: OOM ⇒ null
     }
     // SAFETY: own heap; zero_block contract.
     unsafe {
@@ -1162,7 +1215,7 @@ pub fn calloc_aligned(count: usize, size: usize, align: usize) -> *mut u8 {
 pub fn calloc_aligned_at(count: usize, size: usize, align: usize, offset: usize) -> *mut u8 {
     match count.checked_mul(size) {
         Some(total) => zalloc_aligned_at(total, align, offset),
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 
@@ -1229,7 +1282,7 @@ pub unsafe fn recalloc(p: *mut u8, newcount: usize, size: usize) -> *mut u8 {
     match newcount.checked_mul(size) {
         // SAFETY: forwarded contract.
         Some(total) => unsafe { rezalloc(p, total) },
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 
@@ -1320,7 +1373,7 @@ pub unsafe fn recalloc_aligned_at(
     match newcount.checked_mul(size) {
         // SAFETY: forwarded contract.
         Some(total) => unsafe { rezalloc_aligned_at(p, total, align, offset) },
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 
@@ -2708,7 +2761,7 @@ pub unsafe fn reallocn(p: *mut u8, count: usize, size: usize) -> *mut u8 {
     match count.checked_mul(size) {
         // SAFETY: forwarded contract.
         Some(total) => unsafe { realloc(p, total) },
-        None => ptr::null_mut(),
+        None => refused(ENOMEM),
     }
 }
 

@@ -22,6 +22,7 @@
 use core::ffi::{c_int, c_void};
 
 use rs_alloc::alloc;
+use rs_alloc::prim::ENOMEM;
 
 /// A null or misaligned out-parameter is not caller storage: a write through
 /// it is UB, so the call refuses it instead (OH-rs_alloc-97…). Shape only —
@@ -682,7 +683,8 @@ pub unsafe fn posix_memalign_impl(out: *mut *mut c_void, alignment: usize, size:
     }
     // SAFETY: `alignment` was proven a power of two just above, which is the
     // one precondition `malloc_aligned_pow2` adds — it skips re-testing it.
-    let p = unsafe { alloc::malloc_aligned_pow2(size, alignment) };
+    // posix_memalign returns the error directly and restores errno on failure.
+    let p = unsafe { alloc::malloc_aligned_pow2_keep_errno(size, alignment) };
     if p.is_null() {
         return enomem();
     }
@@ -944,7 +946,7 @@ pub unsafe extern "C" fn mi_heap_calloc(
     match count.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { alloc::heap_zalloc(heap, total).cast() },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -961,7 +963,7 @@ pub unsafe extern "C" fn mi_heap_mallocn(
     match count.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { alloc::heap_malloc(heap, total).cast() },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -1013,7 +1015,7 @@ pub unsafe extern "C" fn mi_heap_reallocn(
     match count.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { alloc::heap_realloc(heap, p.cast(), total).cast() },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -1181,7 +1183,7 @@ pub unsafe extern "C" fn mi_heap_calloc_aligned_at(
         Some(total) => unsafe {
             alloc::heap_zalloc_aligned_at(heap, total, alignment, offset).cast()
         },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -1263,7 +1265,7 @@ pub unsafe extern "C" fn mi_heap_recalloc(
     match newcount.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { mi_heap_rezalloc(heap, p, total) },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -1344,7 +1346,7 @@ pub unsafe extern "C" fn mi_heap_recalloc_aligned(
     match newcount.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { mi_heap_rezalloc_aligned(heap, p, total, alignment) },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -1364,7 +1366,7 @@ pub unsafe extern "C" fn mi_heap_recalloc_aligned_at(
     match newcount.checked_mul(size) {
         // SAFETY: forwarded C contract.
         Some(total) => unsafe { mi_heap_rezalloc_aligned_at(heap, p, total, alignment, offset) },
-        None => core::ptr::null_mut(),
+        None => alloc::refused(ENOMEM).cast(),
     }
 }
 
@@ -2101,7 +2103,8 @@ pub fn new_aligned_impl(size: usize, alignment: usize) -> *mut c_void {
     // C++ requires `align_val_t` to be a power of two; test it the cheap way
     // (`x & (x - 1)`: `is_power_of_two()` is a SWAR popcount without
     // `popcnt`) and take the inline `malloc_aligned_pow2` fast path, as
-    // `posix_memalign` does. Anything else keeps the old route and its error.
+    // `posix_memalign` does with its errno-preserving variant. Other
+    // alignments go through the checked path.
     // Measured on `bench/alignednew.cpp`: see the LEDGER, CURIOSITY ROUND FOUR.
     #[allow(
         clippy::manual_is_power_of_two,

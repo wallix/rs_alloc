@@ -62,7 +62,7 @@ ra_thread_local! {
 }
 
 #[inline]
-fn in_shared() -> bool {
+pub(crate) fn in_shared() -> bool {
     IN_SHARED.with(Cell::get)
 }
 
