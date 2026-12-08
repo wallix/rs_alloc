@@ -343,6 +343,13 @@ run_case "a guarded object is aligned against its guard" \
   's/let p = guard\.sub\(obj\);/let p = guard.sub(size.max(1));/' \
   "--test secure guarded_objects_are_aligned_bounded_and_zeroed"
 
+# --- a sampling seed stays off the key CSPRNG --------------------------------
+# Reseeding `rng` repeats the free-list key stream across heaps with the same seed.
+run_case "guarded sampling seed leaves the key CSPRNG alone" \
+  "crates/rs_alloc/src/heap.rs" \
+  's/self\.guarded_seed = seed as u64;/self.guarded_seed = 0;\n        if seed != 0 { self.rng.seed_from([seed as u32; 8], seed as u64); }/' \
+  "--test secure guarded_sample_seed_leaves_the_key_stream_alone"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

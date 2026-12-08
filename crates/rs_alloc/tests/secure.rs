@@ -23,6 +23,28 @@ fn csprng_streams_differ_per_heap() {
     }
 }
 
+/// Heaps given the same sampling seed start with equal countdowns and draw
+/// different key streams.
+#[test]
+fn guarded_sample_seed_leaves_the_key_stream_alone() {
+    let h1 = init::create_heap(0, true, -1);
+    let h2 = init::create_heap(0, true, -1);
+    // SAFETY: heaps ours on this thread.
+    unsafe {
+        let (a, b) = ((*h1).heap.get(), (*h2).heap.get());
+        (*a).guarded_set_sample_rate(1000, 1234);
+        (*b).guarded_set_sample_rate(1000, 1234);
+        assert_eq!((*a).guarded_count, (*b).guarded_count);
+        let ka: Vec<usize> = (0..8).map(|_| (*a).rng.next_usize()).collect();
+        let kb: Vec<usize> = (0..8).map(|_| (*b).rng.next_usize()).collect();
+        assert_ne!(ka, kb, "a sampling seed made two heaps' key streams equal");
+        (*a).guarded_set_sample_rate(0, 0);
+        (*b).guarded_set_sample_rate(0, 0);
+        init::heap_destroy(h1);
+        init::heap_destroy(h2);
+    }
+}
+
 #[test]
 fn free_list_survives_heavy_churn() {
     // Encoding must be transparent: same behaviour, secure or not.

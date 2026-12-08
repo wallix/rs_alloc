@@ -256,6 +256,11 @@ pub struct Heap {
     pub guarded_rate: usize,
     /// Countdown to the next guarded object.
     pub guarded_count: usize,
+    /// SplitMix64 state for countdowns seeded by `guarded_sample_seed`.
+    /// A separate stream keeps free-list keys drawn from `rng` unpredictable.
+    pub guarded_seed: u64,
+    /// Selects `guarded_seed` over `rng` even when the seeded state reaches zero.
+    pub guarded_seeded: bool,
     /// Minimum size eligible for a guard page.
     pub guarded_min: usize,
     /// Maximum size eligible for a guard page.
@@ -378,6 +383,8 @@ impl Heap {
             generic_countdown: 0,
             guarded_rate: 0,
             guarded_count: 0,
+            guarded_seed: 0,
+            guarded_seeded: false,
             guarded_min: 0,
             guarded_max: usize::MAX,
             stats: Stats::new(),
@@ -404,18 +411,30 @@ impl Heap {
             return;
         }
         self.guarded_rate = rate;
-        if seed != 0 {
-            let s = seed as u32;
-            self.rng.seed_from(
-                [s, s ^ 0x9E37, s.rotate_left(7), s ^ 0xA5A5, s, s, s, s],
-                seed as u64,
-            );
-        }
+        self.guarded_seed = seed as u64;
+        self.guarded_seeded = seed != 0;
         self.guarded_count = if rate == 0 {
             0
         } else {
-            1 + self.rng.below(rate)
+            1 + self.guarded_below(rate)
         };
+    }
+
+    /// Draws a roughly uniform countdown offset in `[0, n)` for positive `n`.
+    ///
+    /// Seeded draws use Lemire's multiply-shift, as in
+    /// [`Random::below`](crate::random::Random::below).
+    /// At rate one, SplitMix64 still advances and the offset is zero.
+    fn guarded_below(&mut self, n: usize) -> usize {
+        if !self.guarded_seeded {
+            return self.rng.below(n);
+        }
+        self.guarded_seed = self.guarded_seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.guarded_seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((u128::from(z) * n as u128) >> 64) as usize
     }
 
     /// `mi_heap_guarded_set_size_bound`.
@@ -435,7 +454,7 @@ impl Heap {
             self.guarded_count -= 1;
             return false;
         }
-        self.guarded_count = 1 + self.rng.below(self.guarded_rate);
+        self.guarded_count = 1 + self.guarded_below(self.guarded_rate);
         true
     }
 
@@ -2988,5 +3007,30 @@ mod unlink_tests {
             "claimed to unlink a segment that was never in the list — the              caller would now free it (0.4.0 defect #3)"
         );
         assert!(h.huge_segments.is_null(), "the empty list was mutated");
+    }
+}
+
+#[cfg(test)]
+mod guarded_seed_tests {
+    use super::*;
+
+    fn samples(seed: usize, key: u32) -> Vec<bool> {
+        let mut h = Box::new(Heap::new());
+        h.rng.seed_from([key; 8], u64::from(key));
+        h.guarded_set_sample_rate(3, seed);
+        (0..256).map(|_| h.guarded_should_sample(64)).collect()
+    }
+
+    /// A nonzero seed reproduces sampling decisions independently of the heap key.
+    /// On 64-bit targets, the `usize` seed can hold 2^64 - gamma, which takes
+    /// the SplitMix64 state to zero on the first draw.
+    #[test]
+    fn seeded_sampling_is_reproducible() {
+        if !crate::GUARD_PAGES {
+            return;
+        }
+        for seed in [1234, 0x61C8_8646_80B5_83EB_u64 as usize] {
+            assert_eq!(samples(seed, 1), samples(seed, 2), "seed {seed:#x}");
+        }
     }
 }
