@@ -86,9 +86,10 @@ fn guarded_objects_are_protected() {
             core::ptr::write_bytes(p, 0xA7, size);
             assert_eq!(p.read(), 0xA7);
             assert_eq!(p.add(size - 1).read(), 0xA7);
-            // ...and it ends exactly at a page boundary (guard follows).
+            // ...and its MAX_ALIGN_SIZE-rounded extent ends at the guard page.
+            let obj = size.next_multiple_of(rs_alloc::types::MAX_ALIGN_SIZE);
             assert_eq!(
-                (p.addr() + size) % rs_alloc::os::page_size(),
+                (p.addr() + obj) % rs_alloc::os::page_size(),
                 0,
                 "guarded object not right-aligned against its guard page"
             );
@@ -102,6 +103,118 @@ fn guarded_objects_are_protected() {
         for p in ps {
             free(p);
         }
+        init::heap_destroy(h);
+    }
+}
+
+/// A guarded object starts at a `MAX_ALIGN_SIZE` boundary and its usable
+/// extent ends at the guard. Zeroed allocations clear that extent on reuse.
+/// Natural-fit requests with stricter alignment skip sampling.
+#[test]
+#[cfg(not(miri))] // guard pages need real OS protection
+fn guarded_objects_are_aligned_bounded_and_zeroed() {
+    use rs_alloc::alloc::{
+        expand, heap_malloc, heap_malloc_aligned_at, heap_realloc, heap_zalloc,
+        heap_zalloc_aligned_at,
+    };
+    use rs_alloc::types::MAX_ALIGN_SIZE;
+    let ps = rs_alloc::os::page_size();
+    let h = init::create_heap(0, true, -1);
+    // SAFETY: heap ours on this thread; every pointer is a live block of it.
+    unsafe {
+        let heap = (*h).heap.get();
+        (*heap).guarded_set_size_bound(1, 64 * 1024);
+        (*heap).guarded_set_sample_rate(1, 0);
+        for size in [1usize, 13, 24, 100, 5000] {
+            let before = (*heap).stats.guarded;
+            let p = heap_malloc(h, size);
+            assert!(!p.is_null());
+            assert_eq!(
+                (*heap).stats.guarded,
+                before + 1,
+                "malloc({size}) not guarded"
+            );
+            assert_eq!(
+                p.addr() % MAX_ALIGN_SIZE,
+                0,
+                "guarded malloc({size}) = {p:?}"
+            );
+            let us = usable_size(p);
+            assert!(
+                us >= size && us < size + MAX_ALIGN_SIZE,
+                "usable {us} for {size}"
+            );
+            assert_eq!(
+                (p.addr() + us) % ps,
+                0,
+                "usable extent does not end at the guard"
+            );
+            assert_eq!(expand(p, us), p);
+            assert!(expand(p, us + 1).is_null(), "expand past the guard");
+            core::ptr::write_bytes(p, 0xEE, us);
+            // A moving realloc copies the old usable extent.
+            let q = heap_realloc(h, p, 70_000);
+            assert!(!q.is_null());
+            for i in 0..size {
+                assert_eq!(q.add(i).read(), 0xEE, "realloc lost byte {i} of {size}");
+            }
+            free(q);
+        }
+        // Zeroed allocations on recycled guarded segments.
+        for _ in 0..8 {
+            let p = heap_malloc(h, 5000);
+            core::ptr::write_bytes(p, 0xEE, 5000);
+            free(p);
+            // A non-zero offset takes the oversize path, which is sampled and
+            // hands out an interior pointer.
+            for (align, offset) in [(0usize, 0usize), (64, 8)] {
+                let before = (*heap).stats.guarded;
+                let z = if align == 0 {
+                    heap_zalloc(h, 5000)
+                } else {
+                    heap_zalloc_aligned_at(h, 5000, align, offset)
+                };
+                assert!(!z.is_null());
+                assert_eq!((*heap).stats.guarded, before + 1, "zalloc not guarded");
+                if align != 0 {
+                    assert_eq!((z.addr() + offset) % align, 0, "zalloc_aligned_at = {z:?}");
+                }
+                assert_eq!(
+                    (z.addr() + usable_size(z)) % ps,
+                    0,
+                    "zeroed extent does not end at the guard"
+                );
+                for i in 0..usable_size(z) {
+                    assert_eq!(z.add(i).read(), 0, "zeroed guarded block dirty at {i}");
+                }
+                core::ptr::write_bytes(z, 0xEE, 5000);
+                free(z);
+            }
+        }
+        // Natural-fit aligned requests keep their alignment; only those up to
+        // `MAX_ALIGN_SIZE` are sampled.
+        for (size, align) in [
+            (24usize, 16usize),
+            (100, 64),
+            (1000, 32),
+            (3000, 256),
+            (4096, 4096),
+        ] {
+            let before = (*heap).stats.guarded;
+            let p = heap_malloc_aligned_at(h, size, align, 0);
+            assert!(!p.is_null());
+            let sampled = u64::from(align <= MAX_ALIGN_SIZE);
+            assert_eq!(
+                (*heap).stats.guarded,
+                before + sampled,
+                "aligned({size}, {align}) sampling"
+            );
+            assert_eq!(p.addr() % align, 0, "aligned({size}, {align}) = {p:?}");
+            assert!(usable_size(p) >= size);
+            core::ptr::write_bytes(p, 0xEE, size);
+            free(p);
+        }
+        (*heap).guarded_set_sample_rate(0, 0);
         init::heap_destroy(h);
     }
 }

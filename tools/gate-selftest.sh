@@ -328,6 +328,13 @@ run_case "fresh-zero aligned_at block is zeroed within its extent" \
   's/usable_size\(p\)\.min\(size_of::<usize>\(\)\)/size_of::<usize>()/' \
   "--test alloc_core zalloc_aligned_at_short_tail"
 
+# --- a guarded object starts MAX_ALIGN_SIZE-aligned -------------------------
+# Placed at `guard - size`, malloc(13) returns an odd address.
+run_case "a guarded object is aligned against its guard" \
+  "crates/rs_alloc/src/heap.rs" \
+  's/let p = guard\.sub\(obj\);/let p = guard.sub(size.max(1));/' \
+  "--test secure guarded_objects_are_aligned_bounded_and_zeroed"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

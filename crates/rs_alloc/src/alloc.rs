@@ -2146,7 +2146,9 @@ pub unsafe fn usable_size(p: *const u8) -> usize {
 unsafe fn usable_size_slow(pg: *mut Page, p: *const u8, flags: u8) -> usize {
     // SAFETY: forwarded contract.
     unsafe {
-        if flags & pflags::HUGE_SEGMENT != 0 {
+        // On a guarded huge page (HAS_ALIGNED), block_size spans area to
+        // guard. Subtract the offset of p to get the object's usable size.
+        if flags & (pflags::HUGE_SEGMENT | pflags::HAS_ALIGNED) == pflags::HUGE_SEGMENT {
             return (*pg).block_size;
         }
         let start = unalign(pg, p.cast_mut());

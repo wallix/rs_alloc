@@ -24,8 +24,9 @@ use crate::segment::{
     self, Segment, SegmentKind, huge_free, page_area, segment_of, span_alloc, span_free,
 };
 use crate::types::{
-    BIN_FULL, BIN_HUGE, LARGE_OBJ_SIZE_MAX, MEDIUM_OBJ_SIZE_MAX, MEDIUM_PAGE_SLICES,
-    SEGMENT_SLICE_SIZE, SMALL_OBJ_SIZE_MAX, SMALL_SIZE_MAX, SMALL_WSIZE_MAX, wsize_from_size,
+    BIN_FULL, BIN_HUGE, LARGE_OBJ_SIZE_MAX, MAX_ALIGN_SIZE, MEDIUM_OBJ_SIZE_MAX,
+    MEDIUM_PAGE_SLICES, SEGMENT_SLICE_SIZE, SMALL_OBJ_SIZE_MAX, SMALL_SIZE_MAX, SMALL_WSIZE_MAX,
+    wsize_from_size,
 };
 
 /// Largest bin index actually reachable from a size (rest are M3 large pages).
@@ -1432,23 +1433,34 @@ impl Heap {
         }
     }
 
-    /// Guarded allocation: a dedicated huge segment whose page after the
-    /// block is protected. The block is placed so its END abuts the guard
-    /// (buffer overflows fault on the first byte past the object).
+    /// Place the object against a protected page in a dedicated huge segment.
+    /// Round `size.max(1)` up to `MAX_ALIGN_SIZE`, as upstream does for
+    /// `obj_size` with `guarded_precise` disabled. This aligns the start and
+    /// leaves at most `MAX_ALIGN_SIZE - 1` bytes of padding after a nonempty
+    /// request. The payload ends at the guard, so storing its length in
+    /// `block_size` bounds `usable_size`. Preserve the zero flag from
+    /// `huge_alloc` because a recycled chunk can contain old data.
     fn guarded_alloc(&mut self, size: usize) -> (*mut u8, bool) {
         let ps = crate::os::page_size();
-        let payload = crate::os::page_align_up(size.max(1));
+        let Some(obj) = size
+            .max(1)
+            .checked_add(MAX_ALIGN_SIZE - 1)
+            .map(|s| s & !(MAX_ALIGN_SIZE - 1))
+        else {
+            return (ptr::null_mut(), false);
+        };
+        let payload = crate::os::page_align_up(obj);
         // An unsatisfiable payload (`page_align_up` saturated, or the guard
         // page does not fit) is null, not `payload + page` wrapped into a
         // small guarded object.
-        if payload < size.max(1) {
+        if payload < obj {
             return (ptr::null_mut(), false);
         }
         let Some(need) = payload.checked_add(ps) else {
             return (ptr::null_mut(), false);
         };
         // huge_alloc gives us a dedicated segment with a page-aligned block.
-        let (block, _z) = self.huge_alloc(need, ps, 0);
+        let (block, is_zero) = self.huge_alloc(need, ps, 0);
         if block.is_null() {
             return (ptr::null_mut(), false);
         }
@@ -1457,19 +1469,21 @@ impl Heap {
         unsafe {
             let guard = block.add(payload);
             if crate::os::protect(guard, ps, true).is_err() {
-                return (block, true); // protection unavailable: still valid memory
+                return (block, is_zero); // protection unavailable: still valid memory
             }
             // Record it on the SEGMENT: the protection must be lifted before
             // this memory can be recycled through an arena (the M8 P0).
             (*segment_of(block)).guarded = true;
             self.stats.guarded += 1;
             // Right-align the object against the guard page.
-            let p = guard.sub(size.max(1));
+            let p = guard.sub(obj);
             let seg = segment_of(block);
             let pg: *mut Page = &raw mut (*seg).pages[1];
+            debug_assert_eq!(block, (*pg).area);
+            (*pg).block_size = payload;
             (*pg).flags.fetch_or(pflags::HAS_ALIGNED, Ordering::Relaxed);
             crate::page::page_owner_clear(pg);
-            (p, true)
+            (p, is_zero)
         }
     }
 
@@ -1683,12 +1697,12 @@ impl Heap {
             // `rptest`).
             let b = bins::bin(size);
             if bins::is_aligned_to(bins::bin_size(b), align) {
-                return self.malloc_in_bin(size, b);
+                return self.malloc_in_bin_natural(size, b, align);
             }
             let asize = (size.max(1) + align - 1) & !(align - 1);
             let ab = bins::bin(asize);
             if bins::is_aligned_to(bins::bin_size(ab), align) {
-                return self.malloc_in_bin(asize, ab);
+                return self.malloc_in_bin_natural(asize, ab, align);
             }
         }
         self.stats.generic += 1;
@@ -1732,6 +1746,31 @@ impl Heap {
         }
         // A fresh-zero block is zero at every interior position too.
         (p, is_zero)
+    }
+
+    /// Natural-fit requests rely on the bin's block alignment. Guarded
+    /// objects guarantee only `MAX_ALIGN_SIZE`, so stronger alignments skip
+    /// sampling here (upstream `mi_heap_malloc_zero_no_guarded`). The
+    /// oversize-and-adjust path remains eligible. With sampling off, the
+    /// inline check costs one load and one branch.
+    #[inline(always)]
+    fn malloc_in_bin_natural(&mut self, size: usize, b: usize, align: usize) -> (*mut u8, bool) {
+        if crate::GUARD_PAGES && self.guarded_rate != 0 && align > MAX_ALIGN_SIZE {
+            return self.malloc_in_bin_unguarded(size, b);
+        }
+        self.malloc_in_bin(size, b)
+    }
+
+    /// Suspend guarded sampling for this allocation. As in upstream, restoring
+    /// the saved rate overwrites any change made by a deferred-free hook.
+    #[cold]
+    #[inline(never)]
+    fn malloc_in_bin_unguarded(&mut self, size: usize, b: usize) -> (*mut u8, bool) {
+        let rate = self.guarded_rate;
+        self.guarded_rate = 0;
+        let r = self.malloc_in_bin(size, b);
+        self.guarded_rate = rate;
+        r
     }
 
     /// Process cross-thread delayed frees (the heartbeat's first duty).
