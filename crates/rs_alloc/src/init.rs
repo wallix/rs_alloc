@@ -617,6 +617,21 @@ pub fn for_each_heap(f: &mut dyn FnMut(&crate::heap::Heap)) {
     heaps_unlock();
 }
 
+/// Reset registered heap streams for lazy reseeding on the next draw.
+/// The fork child handler calls this while it holds `HEAPS_LOCK`.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_child_reset_rngs() {
+    let mut hb = HEAPS_HEAD.load(Ordering::Acquire);
+    while !hb.is_null() {
+        // SAFETY: registered boxes are live. Only the forking thread survives
+        // in the child, so it has exclusive access to each heap.
+        unsafe {
+            (*(*hb).heap.get()).rng = crate::random::Random::new();
+            hb = (*hb).next_box.load(Ordering::Acquire);
+        }
+    }
+}
+
 /// Get (or create) the calling thread's heap box. NULL when creation fails
 /// (memory exhaustion) — callers translate that into their own failure value
 /// (a null allocation, a no-op collect); the TLS slot keeps the sentinel so a

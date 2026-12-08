@@ -17,6 +17,11 @@
 //! 5. Multi-chunk arena lock, held across the bitmap scan and memory commit.
 //! 6. Range table (`--cfg ra_small_profile`), held while scanning for updates.
 //!
+//! The child resets each registered heap's CSPRNG so its next draw reseeds
+//! it. Otherwise prefork workers drawing from the same inherited stream
+//! position can repeat free-list keys on new pages under `secure`. Existing
+//! pages keep the keys that encode their free lists.
+//!
 //! Not covered:
 //! - a fork from inside a `for_each_heap` closure: the forking thread already
 //!   holds the registry lock, so its own `prepare` waits on itself;
@@ -83,5 +88,7 @@ extern "C" fn parent() {
 }
 
 extern "C" fn child() {
+    // The heap walk requires the registry lock.
+    crate::init::fork_child_reset_rngs();
     release();
 }

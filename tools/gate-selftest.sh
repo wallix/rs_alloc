@@ -437,6 +437,12 @@ run_case "a forked child inherits no held allocator lock" \
   's/\n        #\[cfg\(all\(unix, not\(miri\)\)\)\]\n        crate::fork::register_once\(\);//' \
   "--test fork a_child_forked_while_the_heap_registry_is_held_never_hangs"
 
+# Without the reset, a forked child continues its parent's CSPRNG stream.
+run_case "a forked child reseeds each heap's CSPRNG" \
+  "crates/rs_alloc/src/fork.rs" \
+  's/\n    crate::init::fork_child_reset_rngs\(\);//' \
+  "--test fork a_child_draws"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

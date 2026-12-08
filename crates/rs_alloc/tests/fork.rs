@@ -1,5 +1,6 @@
-//! Exercise allocator locks across a multithreaded fork. Each test runs in a
-//! separate process so the harness can kill a test that deadlocks.
+//! Exercise allocator locks and heap random streams across a multithreaded
+//! fork. Each test runs in a separate process so the harness can kill a test
+//! that deadlocks.
 #![cfg(all(target_os = "linux", not(miri)))]
 
 use std::process::{Command, Stdio};
@@ -189,4 +190,63 @@ fn a_child_forked_mid_allocation_never_hangs() {
         }
         assert_eq!(hung, 0, "forked children that hung or failed");
     });
+}
+
+/// The child's first draws from the forking thread's heap stream differ from
+/// the parent's next draws.
+fn child_draws_a_different_stream() {
+    let hb = init::heap_box();
+    assert!(!hb.is_null());
+    // SAFETY: this thread's own heap, used only from this thread.
+    let rng = unsafe { &mut (*(*hb).heap.get()).rng };
+    // Fork with a seeded stream so continuing it would repeat the parent's draws.
+    std::hint::black_box(rng.next_u32());
+
+    let mut fds = [0; 2];
+    // SAFETY: a two-int array, as `pipe` requires.
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: the child draws, writes and exits.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork failed");
+    if pid == 0 {
+        let hb = init::heap_box();
+        // SAFETY: the forking thread's heap, which the child inherited.
+        let words: [u32; 8] =
+            core::array::from_fn(|_| unsafe { (*(*hb).heap.get()).rng.next_u32() });
+        // SAFETY: writing our own buffer to the pipe; then exit.
+        unsafe {
+            libc::write(fds[1], words.as_ptr().cast(), size_of_val(&words));
+            libc::_exit(0);
+        }
+    }
+    let mine: [u32; 8] = core::array::from_fn(|_| rng.next_u32());
+    let mut theirs = [0u32; 8];
+    // SAFETY: reading into our own buffer.
+    let n = unsafe { libc::read(fds[0], theirs.as_mut_ptr().cast(), size_of_val(&theirs)) };
+    assert!(reaped_within(pid, Duration::from_secs(10)));
+    assert_eq!(n, size_of_val(&theirs) as isize);
+    assert_ne!(mine, theirs, "the child continued its parent's stream");
+}
+
+#[test]
+fn a_child_draws_a_different_random_stream() {
+    isolated(
+        "a_child_draws_a_different_random_stream",
+        &[],
+        child_draws_a_different_stream,
+    );
+}
+
+/// A guarded-sampling seed makes sampling reproducible. The independent heap
+/// stream still reseeds in the child.
+#[test]
+fn a_child_draws_a_different_random_stream_with_a_sampling_seed() {
+    isolated(
+        "a_child_draws_a_different_random_stream_with_a_sampling_seed",
+        &[
+            ("MIMALLOC_GUARDED_SAMPLE_SEED", "7"),
+            ("MIMALLOC_GUARDED_MAX", "4096"),
+        ],
+        child_draws_a_different_stream,
+    );
 }
