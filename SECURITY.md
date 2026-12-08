@@ -1,9 +1,9 @@
 # Security Policy
 
 rs_alloc is a memory allocator: memory-safety defects in it are, by
-definition, security defects in every program that links it. Reports are
-taken seriously and handled fast — the project's record is a same-day fix and
-a yank recommendation for the one shipped regression reported to date.
+definition, security defects in every program that links it. Upstream
+`rusty_alloc` fixed the 0.3.1 regression the day it was reported and
+recommended yanking that release.
 
 ## Reporting a vulnerability
 
@@ -28,9 +28,18 @@ whether you believe the defect is reachable from safe Rust or from the
 
 ## Supported versions
 
-Only the **latest published 0.x release** receives fixes. Versions **0.3.2
-and earlier are unsound on every target** (three platform-independent
-use-after-frees, fixed in 0.4.0) — upgrade rather than report against them.
+Only the **latest published release** of `rs_alloc` and `rs_alloc-api`
+receives fixes. We do not backport fixes to earlier major or minor releases.
+The first `rs_alloc` release will be 3.0.0, based on `rusty_alloc` 2.7.0.
+
+If you use an affected upstream `rusty_alloc` release, upgrade before
+reporting a defect.
+
+- **0.3.2 and earlier are unsound on every target.** Version 0.4.0 fixed
+  three platform-independent use-after-frees.
+- Before 2.6.0, destroying a heap could free another thread's live blocks.
+
+Report defects specific to `rusty_alloc` releases upstream.
 
 ## Scope
 
@@ -47,7 +56,7 @@ model for where that boundary sits and what the `secure` feature adds).
 
 ## Hardening posture
 
-The current audited hardening status is at the bottom of the README (the
-"Hardening status" block), with the full gate-by-gate checklist in
+The README's [Security changes in 3.0.0](README.md#security-changes-in-300)
+section compares double-free detection across builds. See the gate-by-gate checklist in
 [docs/plans/use-protection-please.md](docs/plans/use-protection-please.md)
 and the threat model in [docs/threat-model.md](docs/threat-model.md).
