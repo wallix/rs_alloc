@@ -28,6 +28,11 @@ std = ["rs_alloc/std"]
 debug_checks = ["rs_alloc/debug_checks"]
 profile = ["rs_alloc/profile"]
 secure = ["rs_alloc/secure"]
+# Experimental hardening features. With `blockmap`, the owner checks each
+# block's liveness when collecting remote frees. See the core's Cargo.toml
+# for feature status and docs/threat-model.md for costs.
+linkcheck = ["rs_alloc/linkcheck"]
+blockmap = ["rs_alloc/blockmap"]
 # `core::alloc::Allocator` for `RsAlloc` and `Heap`. The trait is stable
 # from Rust 1.100, which is above this crate's `rust-version`, so it is opt-in:
 # without the feature the crate builds on its declared minimum, and with it an
