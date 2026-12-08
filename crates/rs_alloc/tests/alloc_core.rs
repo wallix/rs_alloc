@@ -650,3 +650,42 @@ fn heap_check_owned_rejects_header_and_uncarved_slices() {
         rs_alloc::init::heap_destroy(h);
     }
 }
+
+/// Fill 100 bytes, shrink to 60 in place, then grow to 110. The first 60
+/// bytes keep the fill. From offset 60 to the usable end, every byte is zero.
+#[test]
+fn rezalloc_in_place_shrink_then_grow_reads_zero() {
+    use rs_alloc::alloc::{rezalloc, rezalloc_aligned};
+    for align in [1usize, 16] {
+        // SAFETY: rezalloc starts with null. Each resize consumes the live
+        // zero-initialized allocation, and only the final pointer is freed.
+        unsafe {
+            let p = rezalloc_aligned(core::ptr::null_mut(), 100, align);
+            assert!(!p.is_null());
+            core::ptr::write_bytes(p, 0xFF, 100);
+            let q = if align == 1 {
+                rezalloc(p, 60)
+            } else {
+                rezalloc_aligned(p, 60, align)
+            };
+            assert_eq!(q, p, "the shrink did not stay in place");
+            let r = if align == 1 {
+                rezalloc(q, 110)
+            } else {
+                rezalloc_aligned(q, 110, align)
+            };
+            assert!(!r.is_null());
+            for i in 0..60 {
+                assert_eq!(r.add(i).read(), 0xFF, "prefix lost at {i}");
+            }
+            for i in 60..usable_size(r) {
+                assert_eq!(
+                    r.add(i).read(),
+                    0,
+                    "rezalloc tail not zero at {i} (align {align})"
+                );
+            }
+            free(r);
+        }
+    }
+}

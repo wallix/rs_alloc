@@ -350,6 +350,18 @@ run_case "guarded sampling seed leaves the key CSPRNG alone" \
   's/self\.guarded_seed = seed as u64;/self.guarded_seed = 0;\n        if seed != 0 { self.rng.seed_from([seed as u32; 8], seed as u64); }/' \
   "--test secure guarded_sample_seed_leaves_the_key_stream_alone"
 
+# --- an in-place rezalloc shrink keeps the block zero past newsize ----------
+# Without the zeroing, a later grow exposes bytes written before the shrink.
+run_case "an in-place rezalloc shrink zeroes past the new size" \
+  "crates/rs_alloc/src/alloc.rs" \
+  's/            core::ptr::write_bytes\(p\.add\(newsize\), 0, usable - newsize\);\n//' \
+  "--test alloc_core rezalloc_in_place_shrink"
+
+run_case "an in-place heap rezalloc shrink zeroes past the new size" \
+  "crates/rs_alloc_ffi/src/lib.rs" \
+  's/            core::ptr::write_bytes\(p\.cast::<u8>\(\)\.add\(newsize\), 0, usable - newsize\);\n//' \
+  "--test rezalloc" "" "-p rs_alloc-ffi"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

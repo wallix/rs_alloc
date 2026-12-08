@@ -1308,6 +1308,8 @@ pub unsafe extern "C" fn mi_heap_rezalloc_aligned_at(
             && newsize >= usable / 2
             && rs_alloc::bins::is_aligned_at(p as usize, offset, alignment)
         {
+            // A later grow can reuse the whole usable extent, as in alloc::rezalloc_aligned_at.
+            core::ptr::write_bytes(p.cast::<u8>().add(newsize), 0, usable - newsize);
             return p;
         }
         let np = if alignment <= 1 {

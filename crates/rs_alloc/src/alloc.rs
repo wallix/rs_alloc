@@ -1243,8 +1243,10 @@ pub unsafe fn rezalloc_aligned(p: *mut u8, newsize: usize, align: usize) -> *mut
 }
 
 /// `mi_rezalloc_aligned_at` — the general zero-preserving realloc. A zalloc'd
-/// block is zero across its FULL usable extent (the zalloc invariant), so
-/// in-place keeps need nothing and moves zero exactly `[old_usable, new_usable)`.
+/// block starts zeroed across its full usable extent. An in-place resize
+/// clears `[newsize, usable)` so a later grow cannot expose bytes written
+/// before a shrink. A move copies `min(old_usable, newsize)` bytes and
+/// clears the rest of the new usable extent.
 ///
 /// # Safety
 /// As [`rezalloc`].
@@ -1261,15 +1263,19 @@ pub unsafe fn rezalloc_aligned_at(
             zalloc_aligned_at(newsize, align, offset)
         };
     }
-    // SAFETY: p live per contract.
-    let usable = unsafe { usable_size(p) };
-    if newsize <= usable
-        && newsize >= usable / 2
-        && crate::bins::is_aligned_at(p.addr(), offset, align)
-    {
-        stat_realloc(true);
-        return p;
-    }
+    // SAFETY: p is live and writable for usable_size(p) bytes.
+    let usable = unsafe {
+        let usable = usable_size(p);
+        if newsize <= usable
+            && newsize >= usable / 2
+            && crate::bins::is_aligned_at(p.addr(), offset, align)
+        {
+            core::ptr::write_bytes(p.add(newsize), 0, usable - newsize);
+            stat_realloc(true);
+            return p;
+        }
+        usable
+    };
     let np = if align <= 1 {
         malloc(newsize)
     } else {
