@@ -286,6 +286,15 @@ run_case "the realloc leaf's 128-byte arm keeps every byte" \
   's/core::ptr::copy_nonoverlapping\(p\.add\(copy - 64\), np\.add\(copy - 64\), 64\);\n                \} else \{\n                    copy_small\(p, np, copy\);\n                \}\n                stat_realloc\(false\);\n                return free_moved\(p, pg, np\);\n            \}\n        \}\n        realloc_move_out/core::ptr::copy_nonoverlapping(p.add(copy - 65), np.add(copy - 65), 64);\n                } else {\n                    copy_small(p, np, copy);\n                }\n                stat_realloc(false);\n                return free_moved(p, pg, np);\n            }\n        }\n        realloc_move_out/' \
   "--release --test alloc_core realloc_keeps_every_byte"
 
+# --- an explicit thread_done followed by thread exit releases the box once --
+# Either clearing the exit slot or checking its owner prevents duplicate
+# teardown. Bypass the registry check and remove both slot clears, including
+# the one after the owned-heaps loop.
+run_case "thread exit after an explicit thread_done releases the box once" \
+  "crates/rs_alloc/src/init.rs" \
+  's/(fn heap_registered_to\(hb: \*mut HeapBox, tid: usize\) -> bool \{\n)/$1    if true {\n        return !hb.is_null();\n    }\n/; s/        done_slot\(\)\.set\(ptr::null_mut\(\)\);\n//g' \
+  "--test thread_done"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

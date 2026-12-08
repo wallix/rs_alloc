@@ -229,6 +229,31 @@ fn take_heap_owned_by(tid: usize) -> *mut HeapBox {
     ptr::null_mut()
 }
 
+/// Whether `hb` is a registered box owned by `tid`.
+///
+/// Teardown unregisters a box before caching it. Reuse on another thread
+/// gives it a new owner ID. Only the owner can release the box, so a match
+/// stays valid after unlocking. The exit hook pays for one O(N) registry
+/// walk under `HEAPS_LOCK` when its slot is non-null.
+fn heap_registered_to(hb: *mut HeapBox, tid: usize) -> bool {
+    heaps_lock();
+    let mut cur = HEAPS_HEAD.load(Ordering::Relaxed);
+    let mut found = false;
+    // SAFETY: links and boxes are live under the lock, and `owner_tid` is
+    // guarded by it (see `create_shared_heap_box`).
+    unsafe {
+        while !cur.is_null() {
+            if cur == hb {
+                found = (*cur).owner_tid == tid;
+                break;
+            }
+            cur = (*cur).next_box.load(Ordering::Relaxed);
+        }
+    }
+    heaps_unlock();
+    found
+}
+
 /// Storage for the calling thread's default-heap pointer.
 ///
 /// On x86-64 Linux this is a RAW ELF TLS symbol reached with the
@@ -875,36 +900,50 @@ unsafe extern "system" fn thread_done_cb(v: *const c_void) {
     if prim::process_exiting() {
         return;
     }
-    if !v.is_null() {
-        // SAFETY: v is the HeapBox this thread stored in the done slot.
-        unsafe { thread_done(v.cast_mut().cast()) };
-    }
+    // DeleteFiber can run this FLS callback on another thread. Skipping a
+    // foreign box may leak it, but tearing it down would race its owner.
+    thread_done_from_slot(v.cast_mut().cast());
 }
 
 #[cfg(any(not(windows), miri))]
 unsafe extern "C" fn thread_done_cb(v: *mut c_void) {
-    if !v.is_null() {
-        // SAFETY: v is the HeapBox this thread stored in the done slot.
-        unsafe { thread_done(v.cast()) };
+    thread_done_from_slot(v.cast());
+}
+
+/// Tear down the box in the exit slot if it is still registered to this thread.
+/// Explicit teardown clears the slot. The ownership check also guards against
+/// a stale slot caching the same box twice and handing one heap to two threads.
+fn thread_done_from_slot(hb: *mut HeapBox) {
+    if !hb.is_null() && heap_registered_to(hb, thread_id()) {
+        // SAFETY: the slot address matches a live box owned by this thread.
+        unsafe { thread_done(hb) };
     }
 }
 
-/// Abandon the dying thread's heap. Teardown order is the loom-modeled one:
-/// (1) every surviving page → NEVER (spins out FREEING remotes), (2) THEN
-/// drain the delayed list, (3) THEN release the heap storage.
+/// Abandon the calling thread's heaps (at exit or via `mi_thread_done`).
+/// In the order modeled by Loom, wait out `FREEING` and set each surviving
+/// page to `NEVER`, then drain delayed frees and release the box.
+///
+/// Teardown disarms the exit hook and clears the backing pointer. A later
+/// allocation installs a fresh heap and rearms the hook for that heap.
 ///
 /// # Safety
-/// Must run on the dying thread with `hb` its live heap box, exactly once.
+/// `hb` must be a live heap box owned by the calling thread.
 pub unsafe fn thread_done(hb: *mut HeapBox) {
     // SAFETY: per contract `hb` is this thread's live box; `owner_tid` is a
     // plain field.
     let tid = unsafe { (*hb).owner_tid };
-    // SAFETY: per contract we are the owner and this runs exactly once;
-    // sequencing per the model.
+    // SAFETY: the caller owns this live box.
     unsafe { thread_done_one(hb) };
     // Back to the SENTINEL, not null — the slot is never null, so a
     // post-teardown malloc re-enters the generic path and re-initialises.
     heap_tls::set(empty_heap_box_ptr());
+    // Clear both references so neither mi_heap_get_backing nor the exit
+    // hook can reuse a released box. init_thread_heap restores both.
+    BACKING_PTR.with(|c| c.set(ptr::null_mut()));
+    if !crate::ONE_THREAD {
+        done_slot().set(ptr::null_mut());
+    }
     // First-class heaps this thread created are not stored in `done_slot`
     // (`set_default_heap` does not update it). Leaving them DELAYED meant a
     // second remote free after thread exit returned (OH-rs_alloc-13).
@@ -923,6 +962,12 @@ pub unsafe fn thread_done(hb: *mut HeapBox) {
             // SAFETY: extra is a live box this dying thread still owns.
             unsafe { thread_done_one(extra) };
         }
+        // An allocation during teardown can install a heap that the loop
+        // then releases. Clear all three references before the next
+        // allocation or explicit teardown.
+        heap_tls::set(empty_heap_box_ptr());
+        BACKING_PTR.with(|c| c.set(ptr::null_mut()));
+        done_slot().set(ptr::null_mut());
     }
 }
 

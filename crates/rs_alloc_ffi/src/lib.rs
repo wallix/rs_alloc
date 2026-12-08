@@ -252,12 +252,14 @@ pub extern "C" fn mi_thread_init() {
 /// (also runs automatically at thread exit via the TLS destructor).
 #[unsafe(no_mangle)]
 pub extern "C" fn mi_thread_done() {
-    let hb = rs_alloc::init::heap_box();
-    if hb.is_null() {
-        return; // heap creation failed earlier (OOM): nothing to tear down
+    let hb = rs_alloc::init::heap_box_fast();
+    if hb == rs_alloc::init::empty_heap_box_ptr() {
+        // First use, OOM during creation, and repeated teardown all leave
+        // the sentinel here. Like upstream, return without creating a heap.
+        return;
     }
-    // SAFETY: hb is the calling thread's live box; thread_done clears the TLS
-    // pointer so a later allocation re-creates a fresh heap.
+    // SAFETY: this thread owns the live box. Teardown disarms its exit hook
+    // and resets TLS so a later allocation installs a fresh heap.
     unsafe { rs_alloc::init::thread_done(hb) };
 }
 
