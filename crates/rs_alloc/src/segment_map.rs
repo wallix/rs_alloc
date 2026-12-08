@@ -126,6 +126,18 @@ mod range_table {
         }
     }
 
+    /// Take [`LOCK`] for `fork` (see `crate::fork`) until [`fork_unlock`].
+    #[cfg(all(unix, not(miri)))]
+    pub(super) fn fork_lock() {
+        core::mem::forget(Guard::acquire());
+    }
+
+    /// Release [`fork_lock`]'s hold.
+    #[cfg(all(unix, not(miri)))]
+    pub(super) fn fork_unlock() {
+        drop(Guard);
+    }
+
     /// Record `[base, base+size)`. On a full table, latch [`OVERFLOWED`] so
     /// membership degrades permissively rather than silently wrong.
     pub(super) fn set(base: usize, size: usize) {
@@ -388,4 +400,19 @@ pub fn range_table_overflowed() -> bool {
     {
         false
     }
+}
+
+/// Take the range table's lock for `fork` (see `crate::fork`). The bitmap
+/// and base-table representations are lock-free: nothing to take.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_lock() {
+    #[cfg(all(ra_small_profile, not(all(target_arch = "wasm32", not(miri)))))]
+    range_table::fork_lock();
+}
+
+/// Release [`fork_lock`]'s hold.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_unlock() {
+    #[cfg(all(ra_small_profile, not(all(target_arch = "wasm32", not(miri)))))]
+    range_table::fork_unlock();
 }

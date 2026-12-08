@@ -444,8 +444,6 @@ const DEFAULT_ARENA_PAYS: bool = !cfg!(all(target_arch = "wasm32", not(miri)));
 /// total). A failed reserve latches off so an OOM-adjacent process does not
 /// hammer the OS on every allocation.
 fn reserve_default_arena_on_miss() -> bool {
-    // 0 = idle, 1 = a thread is reserving, 2 = failed permanently.
-    static RESERVE: AtomicUsize = AtomicUsize::new(0);
     if !DEFAULT_ARENA_PAYS {
         return false;
     }
@@ -599,6 +597,51 @@ fn chunk_alloc_inner(
 }
 
 static MULTI_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Default arena reserve state for `reserve_default_arena_on_miss`:
+/// 0 = idle, 1 = held, 2 = permanently failed.
+static RESERVE: AtomicUsize = AtomicUsize::new(0);
+/// Whether [`fork_lock`] claimed [`RESERVE`]. A permanent failure stays latched.
+/// Relaxed access suffices because the forking thread runs both `prepare` and
+/// the matching parent or child handler under the heap registry lock.
+#[cfg(all(unix, not(miri)))]
+static FORK_HELD_RESERVE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Take the reserve flag, then the multi-chunk lock, for `fork` (see
+/// `crate::fork` for the order).
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_lock() {
+    loop {
+        if RESERVE
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            FORK_HELD_RESERVE.store(true, Ordering::Relaxed);
+            break;
+        }
+        if RESERVE.load(Ordering::Acquire) == 2 {
+            FORK_HELD_RESERVE.store(false, Ordering::Relaxed);
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    while MULTI_LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+}
+
+/// Release what [`fork_lock`] took, in reverse.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_unlock() {
+    MULTI_LOCK.store(false, Ordering::Release);
+    if FORK_HELD_RESERVE.load(Ordering::Relaxed) {
+        RESERVE.store(0, Ordering::Release);
+    }
+}
 
 /// Allocate `n` CONTIGUOUS chunks (huge blocks). Single spinlock for the
 /// multi-bit search; the single-chunk path stays lock-free.

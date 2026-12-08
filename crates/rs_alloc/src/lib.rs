@@ -357,6 +357,9 @@ pub(crate) const ONE_REGION: bool = FIXED_REGION && cfg!(ra_single_threaded);
 pub mod alloc;
 pub mod arena;
 pub mod bins;
+/// Coordinate allocator spin locks across fork with `pthread_atfork`.
+#[cfg(all(unix, not(miri)))]
+mod fork;
 pub mod heap;
 pub mod init;
 pub mod options;

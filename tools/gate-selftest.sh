@@ -430,6 +430,13 @@ run_case "the override exports glibc's __libc_* aliases" \
   's/#\[cfg\(all\(target_os = "linux", target_env = "gnu"\)\)\]\n    mod glibc/#[cfg(any())]\n    mod glibc/' \
   "--test preload" "" "-p rs_alloc-override"
 
+# Without the atfork handlers, the child copies the registry lock held by a
+# `for_each_heap` closure and spins on it at its first heap creation.
+run_case "a forked child inherits no held allocator lock" \
+  "crates/rs_alloc/src/init.rs" \
+  's/\n        #\[cfg\(all\(unix, not\(miri\)\)\)\]\n        crate::fork::register_once\(\);//' \
+  "--test fork a_child_forked_while_the_heap_registry_is_held_never_hangs"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

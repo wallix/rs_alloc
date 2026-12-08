@@ -158,7 +158,7 @@ pub unsafe fn box_of_xheap(xheap: usize) -> *mut HeapBox {
 static HEAPS_LOCK: AtomicBool = AtomicBool::new(false);
 static HEAPS_HEAD: AtomicPtr<HeapBox> = AtomicPtr::new(ptr::null_mut());
 
-fn heaps_lock() {
+pub(crate) fn heaps_lock() {
     while HEAPS_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -167,7 +167,7 @@ fn heaps_lock() {
     }
 }
 
-fn heaps_unlock() {
+pub(crate) fn heaps_unlock() {
     HEAPS_LOCK.store(false, Ordering::Release);
 }
 
@@ -863,6 +863,8 @@ fn init_thread_heap() -> *mut HeapBox {
     // nothing (`docs/plans/finished/firmware-code-size.md`, lever 2).
     if !crate::ONE_THREAD {
         done_slot().set(hb.cast::<c_void>());
+        #[cfg(all(unix, not(miri)))]
+        crate::fork::register_once();
     }
     hb
 }
@@ -1499,7 +1501,7 @@ impl Drop for Detached {
     }
 }
 
-fn abandoned_lock() {
+pub(crate) fn abandoned_lock() {
     while ABANDONED_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -1508,7 +1510,7 @@ fn abandoned_lock() {
     }
 }
 
-fn abandoned_unlock() {
+pub(crate) fn abandoned_unlock() {
     ABANDONED_LOCK.store(false, Ordering::Release);
 }
 

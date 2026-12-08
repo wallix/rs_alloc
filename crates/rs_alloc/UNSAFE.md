@@ -10,7 +10,7 @@ Census basis: `unsafe` occurrences in CODE per file (comments stripped;
 `unsafe fn` signatures and the four `unsafe impl`s included).
 **The baseline is now MACHINE-ENFORCED** (H-11): `tools/unsafe-census.sh`
 counts `unsafe` in code (comments stripped) per file against
-`tools/unsafe-baseline.txt` — **1323 occurrences across 25 files, 2026-12-08**
+`tools/unsafe-baseline.txt` — **1324 occurrences across 26 files, 2026-12-08**
 — and FAILS if the total grows. Growth is not forbidden, it is required to be
 deliberate: add the new sites here with their purpose and audit date, then
 re-run with `--update` in the same commit. `cargo geiger`, the registry's
@@ -38,6 +38,7 @@ unsafe in DEPENDENCIES, and ours are `libc` plus bindings-only `windows-sys`.
 | `prim/wasm.rs` | 6 | `memory.grow` linear-memory backend | 2026-08-06 |
 | `options.rs` | 18 | Env parsing at init, registered-hook invocation. **+1 on 2026-12-02 (panic sites to zero, `docs/opps.md`):** `write_stderr` on unix makes a `File` from fd 2 (`from_raw_fd`) under `ManuallyDrop`, so the descriptor is never closed and nothing else owns it; it replaces `std::io::stderr()`, whose lock carries panics an `Allocator` method may not reach. **+1 on 2026-09-24: `#[cfg(test)]` only** — `std::env::set_var` (an `unsafe fn` in edition 2024) seeding two probe variables for the in-place lookup test. Shipped code gained none: the pass itself went from 251 allocations to zero by building its keys in a stack buffer and reading through `prim::getenv` **+10 on 2026-09-25:** the one-walk environment pass (Linux) — three `unsafe fn` helpers (`strip`, `match_name`, `copy_value`) that read a NUL-terminated entry byte by byte and stop at the first mismatch or its NUL, and the blocks that call them; nothing is written through an entry | 2026-12-02 |
 | `stats.rs` | 3 | Volatile whole-struct snapshot of racy-by-design counters | 2026-08-06 |
+| `fork.rs` | 1 | One `pthread_atfork` call registers three `extern "C" fn()` handlers to acquire and release allocator locks across fork. | 2026-12-08 |
 | `random.rs` | 2 | OS entropy seeding via the prim layer | 2026-08-08 |
 | `lib.rs` | 2 | **New 2026-09-07 (P3).** One `unsafe impl Sync for SingleThreadCell<T>` — the `no_std` half of `ra_thread_local!`. With `std` the macro is `std::thread_local!` verbatim and this type does not exist; without it, a "thread-local" is a plain `static`, sound because the crate serves `no_std` only on single-threaded targets (the same standing assumption as `prim::fixed`: constant thread id, TLS destructors that never fire, a spin lock that never contends). A `no_std` build on a target that grows threads must revisit this type first — the SAFETY comment says so at the impl. **+1 on 2026-09-07 (P5): PROSE, not code.** The census is a text search, and the `compile_error!` that now forces `--cfg ra_single_threaded` on a `no_std` build names `unsafe impl Sync` in its message so the person who hits it knows what they are opting into. Counted, and left counted rather than reworded: the ratchet is allowed to be conservative, and a message that names the thing is worth one line of baseline | 2026-09-07 (P5) |
 | `types.rs`, `bins.rs`, `segment_map.rs` | 0 | safe | — |

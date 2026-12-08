@@ -116,8 +116,8 @@ fn lock_briefly() -> bool {
     false
 }
 
-/// Take the shared lock, however long it takes. Diagnostics only: nothing on
-/// an allocation path waits here.
+/// Take the shared lock, however long it takes. Used by diagnostics and the
+/// fork prepare handler; no allocation or free waits here.
 fn lock() {
     while !lock_briefly() {
         #[cfg(feature = "std")]
@@ -134,6 +134,18 @@ fn try_lock() -> bool {
 
 fn unlock() {
     SHARED_LOCK.store(false, Ordering::Release);
+}
+
+/// Take the shared lock for `fork` (see `crate::fork`), however long it takes.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_lock() {
+    lock();
+}
+
+/// Release [`fork_lock`]'s hold.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn fork_unlock() {
+    unlock();
 }
 
 /// Run `f` on the shared heap with the lock held and [`in_shared`] set,
@@ -202,6 +214,10 @@ pub(crate) fn try_alloc(size: usize, zero: bool) -> Option<*mut u8> {
     };
     unlock();
     let (p, due) = served?;
+    // Light threads skip init_thread_heap. Register after unlocking because
+    // pthread_atfork may allocate.
+    #[cfg(all(unix, not(miri)))]
+    crate::fork::register_once();
     if due {
         crate::options::deferred_free(false);
     }
