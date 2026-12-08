@@ -61,6 +61,14 @@ pub struct HeapBox {
     /// Whether `mi_heap_destroy` may drop live blocks (else it delegates to
     /// delete semantics).
     pub allow_destroy: bool,
+    /// An `rs_alloc_api::Heap` owns this box until `Drop`. On musl, a
+    /// thread-local handle can outlive the allocator's exit hook. Teardown
+    /// resets its box in place so the handle can still allocate or drop.
+    ///
+    /// The reset box is unregistered. If the caller allocates from it and
+    /// then forgets the handle (`mem::forget`), its new pages can leak:
+    /// they remain DELAYED under a dead owner outside the exit hook's sweep.
+    pub handle_owned: bool,
     /// The owner-only heap state.
     pub heap: UnsafeCell<Heap>,
 }
@@ -122,6 +130,7 @@ pub static EMPTY_HEAP_BOX: EmptyHeapBox = EmptyHeapBox(HeapBox {
     subproc: AtomicUsize::new(0),
     tag: 0,
     allow_destroy: false,
+    handle_owned: false,
     heap: UnsafeCell::new(Heap::sentinel()),
 });
 
@@ -555,7 +564,7 @@ fn init_tid() -> usize {
 /// thread can match it because the caller is alive.
 #[cfg(ra_shared_light_heap)]
 pub(crate) fn create_shared_heap_box() -> *mut HeapBox {
-    let hb = create_heap_uninstalled(0, false, -1);
+    let hb = create_heap_uninstalled(0, false, -1, false);
     if !hb.is_null() {
         heaps_lock();
         // SAFETY: a live, registered box; `owner_tid` is guarded by the lock
@@ -665,7 +674,17 @@ pub fn create_heap(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut HeapBox
     if !crate::ONE_THREAD && heap_tls::get() == empty_heap_box_ptr() {
         let _ = heap_box();
     }
-    create_heap_uninstalled(tag, allow_destroy, arena_id)
+    create_heap_uninstalled(tag, allow_destroy, arena_id, false)
+}
+
+/// Like [`create_heap`], with a [`HeapBox::handle_owned`] box. Thread
+/// teardown abandons its live pages and resets the box. The Rust handle
+/// must release it with [`heap_delete`] or [`heap_destroy`].
+pub fn create_heap_for_handle(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut HeapBox {
+    if !crate::ONE_THREAD && heap_tls::get() == empty_heap_box_ptr() {
+        let _ = heap_box();
+    }
+    create_heap_uninstalled(tag, allow_destroy, arena_id, true)
 }
 
 /// Released heap boxes kept for the next heap, as upstream keeps
@@ -703,7 +722,12 @@ fn heap_box_cache_put(hb: *mut HeapBox) -> bool {
     false
 }
 
-fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut HeapBox {
+fn create_heap_uninstalled(
+    tag: i32,
+    allow_destroy: bool,
+    arena_id: i32,
+    handle_owned: bool,
+) -> *mut HeapBox {
     let size = core::mem::size_of::<HeapBox>();
     // On a one-region target the FIRST descriptor is a static of the fixed
     // backend's, so that a firmware's region is whole segments and needs no
@@ -730,8 +754,31 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
             }
         }
     };
-    // SAFETY: fresh committed mapping large enough for HeapBox; we initialize
-    // every field before publishing the pointer.
+    // Capture the subprocess while the creating thread's TLS is live.
+    let subproc = my_subproc();
+    // SAFETY: the static descriptor, cached box or new mapping provides
+    // exclusive storage for a HeapBox until registration below.
+    unsafe { heap_box_write(hb, tag, allow_destroy, arena_id, subproc, handle_owned) };
+    heaps_register(hb);
+    hb
+}
+
+/// Initialise every field of `hb` for an empty heap.
+///
+/// # Safety
+/// The caller has exclusive access to writable storage for a `HeapBox`.
+/// During teardown the box must be unregistered, its pages detached and
+/// its handle idle.
+unsafe fn heap_box_write(
+    hb: *mut HeapBox,
+    tag: i32,
+    allow_destroy: bool,
+    arena_id: i32,
+    subproc: usize,
+    handle_owned: bool,
+) {
+    // SAFETY: the caller has exclusive access. The write initialises every
+    // field before the heap is read.
     unsafe {
         ptr::write(
             hb,
@@ -739,11 +786,10 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
                 delayed: DelayedList::new(),
                 next_box: AtomicPtr::new(ptr::null_mut()),
                 owner_tid: thread_id(),
-                // Captured HERE, on the live creating thread, where the
-                // thread-local is unambiguously valid.
-                subproc: AtomicUsize::new(my_subproc()),
+                subproc: AtomicUsize::new(subproc),
                 tag,
                 allow_destroy,
+                handle_owned,
                 // A new heap starts as a copy of the empty one. On a
                 // one-region target that copy is taken from the sentinel
                 // itself, which already holds the whole template in flash;
@@ -798,13 +844,11 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
                 .guarded_set_sample_rate(rate, crate::options::get(34).max(0) as usize);
         }
     }
-    heaps_register(hb);
-    hb
 }
 
 #[cold]
 fn init_thread_heap() -> *mut HeapBox {
-    let hb = create_heap_uninstalled(0, false, -1);
+    let hb = create_heap_uninstalled(0, false, -1, false);
     if hb.is_null() {
         // OOM: install nothing — the TLS slot keeps the sentinel, so the
         // NEXT allocation retries creation instead of dereferencing null.
@@ -922,7 +966,8 @@ fn thread_done_from_slot(hb: *mut HeapBox) {
 
 /// Abandon the calling thread's heaps (at exit or via `mi_thread_done`).
 /// In the order modeled by Loom, wait out `FREEING` and set each surviving
-/// page to `NEVER`, then drain delayed frees and release the box.
+/// page to `NEVER`, then drain delayed frees and release the box (a
+/// handle-owned box is reset instead; see `thread_done_one`).
 ///
 /// Teardown disarms the exit hook and clears the backing pointer. A later
 /// allocation installs a fresh heap and rearms the hook for that heap.
@@ -971,10 +1016,15 @@ pub unsafe fn thread_done(hb: *mut HeapBox) {
     }
 }
 
-/// Abandon one heap box (NEVER + delayed drain + unregister + free the box).
+/// Abandon one heap box (NEVER + delayed drain + unregister, then free the
+/// box, or reset it if a handle owns it).
+///
+/// For a [`HeapBox::handle_owned`] box, teardown stops after unregistering
+/// and resetting it. The handle can allocate again and releases it on drop.
 ///
 /// # Safety
-/// `hb` is a live heap box owned by the calling thread, not used again.
+/// `hb` is a live box owned by the calling thread. Only a handle-owned
+/// box may be used again after this call.
 unsafe fn thread_done_one(hb: *mut HeapBox) {
     // SAFETY: per contract we are the owner; sequencing per the model.
     unsafe {
@@ -1064,10 +1114,19 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
             crate::page::remote_free(pg, b);
             b = next;
         }
-        // Release the heap storage and clear the fast-path pointer. The
-        // first descriptor on a one-region target is a static, not a page:
+        // Unregister, then reset a handle-owned box or release the storage
+        // and clear the fast-path pointer. The first descriptor on a
+        // one-region target is a static, not a page:
         // nothing to return (and this path is unreachable there anyway).
         heaps_unregister(hb);
+        if (*hb).handle_owned {
+            // Other threads can adopt the surviving segments, so discard
+            // the old queues before the handle can allocate again. Keep the
+            // box unregistered so this thread's sweep skips it.
+            let (tag, allow_destroy, arena_id) = ((*hb).tag, (*hb).allow_destroy, h.arena_id);
+            heap_box_write(hb, tag, allow_destroy, arena_id, sp, true);
+            return;
+        }
         // A static first box is not a page and is never cached; any other
         // box is cached when there is room, and unmapped otherwise.
         let kept =
@@ -1092,17 +1151,26 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
 /// `hb` must be a live first-class heap owned by the calling thread, not the
 /// backing heap, used never again.
 pub unsafe fn heap_delete(hb: *mut HeapBox) {
-    let backing = backing_heap();
-    if hb == backing {
+    // Teardown clears BACKING_PTR. Inspect the slot without creating a
+    // backing heap for a handle that may already be empty.
+    let current = BACKING_PTR.with(|c| c.get());
+    if hb == current {
         return; // deleting the backing heap is a no-op (upstream-compatible)
     }
     // SAFETY: owner thread per contract; absorb everything into backing.
     unsafe {
         debug_assert_eq!((*hb).owner_tid, thread_id());
         let h = &mut *(*hb).heap.get();
-        let bh = &mut *(*backing).heap.get();
         // Teardown: this heap is being deleted, so it must not adopt orphans.
         h.collect_for_teardown();
+        if current.is_null() && h.segments.is_null() && h.huge_segments.is_null() {
+            // A thread-local handle can reach Drop with nothing to migrate.
+            // Creating a backing heap here would rearm the exit hook.
+            release_heap_box(hb);
+            return;
+        }
+        let backing = backing_heap();
+        let bh = &mut *(*backing).heap.get();
         let mut seg = h.segments;
         h.segments = ptr::null_mut();
         while !seg.is_null() {

@@ -59,6 +59,10 @@ const NATURAL_ALIGN: usize = 2 * WORD;
 /// callers must not touch its blocks after drop. With the `allocator-api`
 /// feature that is unrepresentable in safe code: a collection made with
 /// `Vec::new_in(&heap)` borrows the heap and cannot outlive it.
+///
+/// On musl, a `Heap` in a `thread_local!` can outlive allocator teardown.
+/// Teardown abandons the heap's live blocks, which remain valid. The handle
+/// can allocate from the empty heap again and releases its box on drop.
 pub struct Heap {
     hb: *mut rs_alloc::init::HeapBox,
     destroy_on_drop: bool,
@@ -72,7 +76,7 @@ impl Heap {
     /// a defined panic, matching std's convention for infallible
     /// constructors, rather than a null pointer carried into later use.
     pub fn new() -> Heap {
-        let hb = rs_alloc::init::create_heap(0, false, -1);
+        let hb = rs_alloc::init::create_heap_for_handle(0, false, -1);
         assert!(!hb.is_null(), "rs_alloc: heap creation failed (OOM)");
         Heap {
             hb,
@@ -86,7 +90,7 @@ impl Heap {
     /// # Panics
     /// As [`Heap::new`], on memory exhaustion.
     pub fn new_destroyable() -> Heap {
-        let hb = rs_alloc::init::create_heap(0, true, -1);
+        let hb = rs_alloc::init::create_heap_for_handle(0, true, -1);
         assert!(!hb.is_null(), "rs_alloc: heap creation failed (OOM)");
         Heap {
             hb,

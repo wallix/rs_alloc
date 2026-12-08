@@ -295,6 +295,16 @@ run_case "thread exit after an explicit thread_done releases the box once" \
   's/(fn heap_registered_to\(hb: \*mut HeapBox, tid: usize\) -> bool \{\n)/$1    if true {\n        return !hb.is_null();\n    }\n/; s/        done_slot\(\)\.set\(ptr::null_mut\(\)\);\n//g' \
   "--test thread_done"
 
+# --- thread teardown resets a handle-owned box instead of releasing it ------
+# Released at teardown, the box is cached and reused while the `Heap` still
+# holds it, and the heap's next use hangs until the 60 s watchdog fires. The
+# box-uniqueness test often segfaults instead, which this script would read
+# as a build failure.
+run_case "thread teardown keeps a handle-owned heap box alive" \
+  "crates/rs_alloc/src/init.rs" \
+  's/if \(\*hb\)\.handle_owned \{/if false \&\& (*hb).handle_owned {/' \
+  "--test thread_teardown heap_used_and_dropped_after_explicit_teardown" "" "-p rs_alloc-api"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."

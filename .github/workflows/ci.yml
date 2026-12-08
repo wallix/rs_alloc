@@ -211,6 +211,23 @@ jobs:
       - name: check windows target from linux
         run: cargo check --workspace --target x86_64-pc-windows-msvc
 
+  # On musl, std uses a pthread key for TLS destructors because
+  # `__cxa_thread_atexit_impl` is unavailable. If the allocator creates
+  # its key first, teardown runs before a thread-local Heap drops. glibc
+  # runs std's TLS destructors before any pthread key destructor, so only
+  # musl exercises this order.
+  musl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.100.0
+          targets: x86_64-unknown-linux-musl
+      - name: test (musl, Heap dropped by TLS destructors)
+        run: cargo test -p rs_alloc-api --test thread_teardown_tls --target x86_64-unknown-linux-musl
+
   # The EMBEDDED surface: `no_std`, the `ra_small_profile` geometry, and a
   # bare-metal target with no 64-bit atomics.
   #
