@@ -250,10 +250,8 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
             let n = (*b).next;
             #[cfg(feature = "linkcheck")]
             {
-                // NULL TERMINATES the list — it is not a link, and checking it
-                // would abort on every list tail. The `secure` arm gets this
-                // for free from its `enc == 0` early return; this arm has no
-                // such return and must say so.
+                // Skip the null tail, which would fail the segment check.
+                // The secure path returns early on a decoded null.
                 //
                 // This arm DID NOT COMPILE from the day the page-extent
                 // narrowing was dropped (it still passed the extent as a third
@@ -271,12 +269,13 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
         }
         #[cfg(feature = "secure")]
         {
+            // Test for the list tail after decoding (see `block_set_next`).
             let enc = (*b).next as usize;
-            if enc == 0 {
-                return core::ptr::null_mut();
-            }
             let keys = (*page).keys;
             let dec = (enc ^ keys[0]).wrapping_sub(keys[1]);
+            if dec == 0 {
+                return core::ptr::null_mut();
+            }
             // A decoded link must be a block-aligned address inside the SAME
             // segment as the block carrying it — anything else means the list
             // was corrupted (overflow/UAF) and must not be followed.
@@ -321,13 +320,14 @@ pub unsafe fn block_set_next(page: *const Page, b: *mut Block, next: *mut Block)
         }
         #[cfg(feature = "secure")]
         {
-            if next.is_null() {
-                (*b).next = core::ptr::null_mut();
-            } else {
-                let keys = (*page).keys;
-                let enc = (next.addr().wrapping_add(keys[1])) ^ keys[0];
-                (*b).next = crate::ptr_with_addr(b, enc);
-            }
+            // Encoding null gives every tail on the page the value `k1 ^ k0`.
+            // Upstream uses the page as a sentinel. Encoding null directly
+            // saves a select per link. A literal zero sentinel would make
+            // every untouched calloc block look like a tail and trigger a
+            // list scan on free.
+            let keys = (*page).keys;
+            let enc = (next.addr().wrapping_add(keys[1])) ^ keys[0];
+            (*b).next = crate::ptr_with_addr(b, enc);
         }
     }
 }
@@ -668,6 +668,14 @@ pub unsafe fn page_swap_pop(page: *mut Page, block: *mut Block) -> *mut u8 {
         #[cfg(feature = "blockmap")]
         blockmap_transition(page, block.cast(), true);
         (*page).free = block_next(page, block);
+        // Clear the encoded link before exposing the block to the caller.
+        // A retained link would trigger a list scan on free if the caller
+        // left it untouched. Upstream does the same in `_mi_page_malloc_zero`
+        // under `MI_SECURE`.
+        #[cfg(feature = "secure")]
+        {
+            (*block).next = ptr::null_mut();
+        }
         (*page).used += 1;
     }
     block.cast()
@@ -702,6 +710,11 @@ pub unsafe fn page_pop(page: *mut Page) -> *mut u8 {
         #[cfg(feature = "blockmap")]
         blockmap_transition(page, block.cast(), true);
         (*page).free = block_next(page, block);
+        // See `page_swap_pop` for why both paths clear the link.
+        #[cfg(feature = "secure")]
+        {
+            (*block).next = ptr::null_mut();
+        }
         (*page).used += 1;
     }
     block.cast()
@@ -721,12 +734,101 @@ pub unsafe fn page_pop(page: *mut Page) -> *mut u8 {
 pub unsafe fn page_link_local(page: *mut Page, block: *mut Block) {
     // SAFETY: forwarded contract — `block` belongs to `page` and is dead.
     unsafe {
+        // Linking in the cold path keeps only `page` live across the call.
+        #[cfg(feature = "secure")]
+        if secure_free_is_suspect(page, block) {
+            secure_link_suspect(page, block);
+            return;
+        }
+        link_local(page, block);
+    }
+}
+
+/// [`page_link_local`] without the `secure` double-free check.
+///
+/// # Safety
+/// As [`page_push_local`].
+#[inline(always)]
+unsafe fn link_local(page: *mut Page, block: *mut Block) {
+    // SAFETY: forwarded contract — `block` belongs to `page` and is dead.
+    unsafe {
         // Mark free BEFORE linking it in, so a double free is caught before
         // the block is published on a list twice.
         #[cfg(feature = "blockmap")]
         blockmap_transition(page, block.cast(), false);
         block_set_next(page, block, (*page).local_free);
         (*page).local_free = block;
+    }
+}
+
+/// Check whether the first word could be a free-list link, as in upstream's
+/// `mi_check_is_double_free`. A live neighbour can keep `used` from
+/// underflowing on a second free.
+///
+/// A valid link decodes to null or an aligned address in this segment. The
+/// pop clears the link, but caller data can still pass this filter by chance.
+/// On intact lists a false positive costs one linear scan of the three lists
+/// in [`secure_link_suspect`].
+///
+/// Only the owner can scan `free` and `local_free`, which it updates without
+/// synchronisation.
+///
+/// # Safety
+/// `page` owned by the calling thread; `block` a block of `page`.
+#[cfg(feature = "secure")]
+#[inline(always)]
+unsafe fn secure_free_is_suspect(page: *mut Page, block: *mut Block) -> bool {
+    // SAFETY: per contract — `block` is a block of `page`, so its first word
+    // is readable; the keys are the page's own.
+    unsafe {
+        let keys = (*page).keys;
+        let dec = (((*block).next as usize) ^ keys[0]).wrapping_sub(keys[1]);
+        // The block is 8-byte aligned. In the XOR, the low three bits test
+        // link alignment and the bits above the segment offset test segment
+        // membership in the same mask. Fixed regions use offsets from their
+        // `MAX_ALIGN_SIZE`-aligned base, as in `link_is_plausible`.
+        let (dec_off, addr_off) = if crate::REGION_STRIDES {
+            let base = crate::prim::fixed::stride_base();
+            (dec.wrapping_sub(base), block.addr().wrapping_sub(base))
+        } else {
+            (dec, block.addr())
+        };
+        let plausible = (dec_off ^ addr_off) & (!(crate::types::SEGMENT_SIZE - 1) | 7) == 0;
+        debug_assert_eq!(plausible, link_is_plausible(dec, block.addr()));
+        dec == 0 || plausible
+    }
+}
+
+/// Link a suspect block after checking the page's three free lists. Abort
+/// on a match or if a chain exceeds `reserved`, which bounds the walk even
+/// when an earlier double free left a cycle.
+///
+/// # Safety
+/// As [`page_push_local`].
+#[cfg(feature = "secure")]
+#[cold]
+#[inline(never)]
+unsafe fn secure_link_suspect(page: *mut Page, block: *mut Block) {
+    // SAFETY: owner thread; every list head is a free block of `page` or null,
+    // and the cross-thread chain below an Acquire-loaded head is immutable.
+    unsafe {
+        let bound = (*page).reserved;
+        let heads = [
+            (*page).free,
+            (*page).local_free,
+            crate::ptr_with_addr(block, (*page).xthread_free.load(Ordering::Acquire) & !XMASK),
+        ];
+        for mut b in heads {
+            let mut n = 0u32;
+            while !b.is_null() {
+                if b == block || n >= bound {
+                    double_free_abort();
+                }
+                n += 1;
+                b = block_next(page, b);
+            }
+        }
+        link_local(page, block);
     }
 }
 

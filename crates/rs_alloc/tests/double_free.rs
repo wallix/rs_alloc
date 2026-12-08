@@ -339,3 +339,78 @@ fn remote_then_local_double_free_aborts() {
         );
     }
 }
+
+/// With a neighbour live, the second free must abort even though `used`
+/// does not underflow. Both `secure` and `blockmap` cover adjacent and
+/// interleaved local frees. The secure scan also covers the cross-thread chain.
+#[cfg(any(feature = "secure", feature = "blockmap"))]
+#[cfg_attr(miri, ignore)]
+#[test]
+fn double_free_with_live_neighbour_aborts() {
+    const LIVE_NEIGHBOUR_MARKER: &str = "RS_ALLOC_LIVE_NEIGHBOUR_DF_CHILD";
+    if let Ok(mode) = std::env::var(LIVE_NEIGHBOUR_MARKER) {
+        let a = rs_alloc::alloc::malloc(64);
+        let c = rs_alloc::alloc::malloc(64);
+        let b = rs_alloc::alloc::malloc(64); // stays live
+        assert!(!a.is_null() && !b.is_null() && !c.is_null());
+        // SAFETY: `a` and `c` are live and ours; the second free of `a` is the
+        // bug under test.
+        unsafe {
+            b.write(0x42);
+            if mode == "remote" {
+                let addr = a.expose_provenance();
+                std::thread::spawn(move || {
+                    rs_alloc::alloc::free(core::ptr::with_exposed_provenance_mut::<u8>(addr));
+                })
+                .join()
+                .expect("remote free thread");
+            } else {
+                rs_alloc::alloc::free(a);
+            }
+            if mode == "interleaved" {
+                rs_alloc::alloc::free(c);
+            }
+            rs_alloc::alloc::free(a);
+        }
+        eprintln!("child: second free with a live neighbour RETURNED");
+        std::process::exit(97);
+    }
+
+    // Blockmap records a remote free only when the owner collects the chain.
+    let modes: &[&str] = if cfg!(feature = "secure") {
+        &["adjacent", "interleaved", "remote"]
+    } else {
+        &["adjacent", "interleaved"]
+    };
+    for &mode in modes {
+        let exe = std::env::current_exe().expect("current_exe");
+        let out = Command::new(exe)
+            .env(LIVE_NEIGHBOUR_MARKER, mode)
+            .args([
+                "--exact",
+                "double_free_with_live_neighbour_aborts",
+                "--nocapture",
+            ])
+            .output()
+            .expect("spawn child");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "[{mode}] double free with a live neighbour was accepted:\n{stderr}"
+        );
+        assert_ne!(
+            out.status.code(),
+            Some(97),
+            "[{mode}] the second free RETURNED:\n{stderr}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(
+                out.status.signal(),
+                Some(SIGABRT),
+                "[{mode}] expected the child to terminate with SIGABRT:\n{stderr}"
+            );
+        }
+    }
+}

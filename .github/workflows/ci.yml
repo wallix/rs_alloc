@@ -62,6 +62,9 @@ jobs:
           done
       - name: test (all features)
         run: cargo test --workspace --all-features
+      # With all features, blockmap can mask a missing secure check for local frees.
+      - name: test (secure alone, double free)
+        run: cargo test -p rs_alloc --features secure --locked --test double_free
       # The API crate again, OPTIMISED. A debug build is not the program anyone
       # ships, and this suite showed it twice in one day (2026-11-13): the
       # destroyable-heap use-after-free (b49c533) crashed a release run one

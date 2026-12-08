@@ -91,6 +91,28 @@ fn free_list_survives_heavy_churn() {
     }
 }
 
+/// The first word is clear on allocation, including after a round of frees.
+/// Clearing the link on both pop paths keeps it private and avoids a scan
+/// caused by a retained link when the caller leaves the block untouched.
+#[test]
+#[cfg(feature = "secure")]
+fn popped_block_keeps_no_link() {
+    for round in 0..2 {
+        let blocks: Vec<*mut u8> = (0..64).map(|_| malloc(48)).collect();
+        for &p in &blocks {
+            assert!(!p.is_null());
+            // SAFETY: a live block of at least 48 bytes; the allocator wrote
+            // its first word when it carved or freed it.
+            let w = unsafe { p.cast::<usize>().read() };
+            assert_eq!(w, 0, "round {round}: a popped block kept its link");
+        }
+        for p in blocks {
+            // SAFETY: live blocks from `malloc`, freed once.
+            unsafe { free(p) };
+        }
+    }
+}
+
 #[test]
 #[cfg(not(miri))] // guard pages need real OS protection
 fn guarded_objects_are_protected() {

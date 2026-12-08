@@ -5,7 +5,7 @@
      2  crates/rs_alloc/src/lib.rs
     18  crates/rs_alloc/src/options.rs
     16  crates/rs_alloc/src/os.rs
-    57  crates/rs_alloc/src/page.rs
+    63  crates/rs_alloc/src/page.rs
     37  crates/rs_alloc/src/prim/fixed.rs
      8  crates/rs_alloc/src/prim/mock.rs
     19  crates/rs_alloc/src/prim/mod.rs

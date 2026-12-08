@@ -369,6 +369,29 @@ run_case "segment span_free remote-then-local chain" \
   's/if \(\*page\)\.xthread_free\.load\(Ordering::Acquire\) & !crate::page::XMASK != 0 \{/if false {/' \
   "--test double_free remote_then_local_double_free_aborts"
 
+# A live neighbour prevents `used` from underflowing. Without the secure
+# check the child's second free returns and the child exits 97.
+run_case "secure aborts a local double free with live neighbours" \
+  "crates/rs_alloc/src/page.rs" \
+  's/        if secure_free_is_suspect\(page, block\) \{/        if false && secure_free_is_suspect(page, block) {/' \
+  "--test double_free double_free_with_live_neighbour_aborts" "" \
+  "-p rs_alloc --features secure"
+
+# Without the cross-thread scan, the owner's free returns after a remote free.
+run_case "secure aborts a local free of a block on the cross-thread chain" \
+  "crates/rs_alloc/src/page.rs" \
+  's/            crate::ptr_with_addr\(block, \(\*page\)\.xthread_free\.load\(Ordering::Acquire\) & !XMASK\),/            ptr::null_mut(),/' \
+  "--test double_free double_free_with_live_neighbour_aborts" "" \
+  "-p rs_alloc --features secure"
+
+# A retained link leaks to the caller and triggers a list scan on free if
+# the caller leaves the first word untouched.
+run_case "secure clears a popped block's link" \
+  "crates/rs_alloc/src/page.rs" \
+  's/            \(\*block\)\.next = ptr::null_mut\(\);\n//g' \
+  "--test secure popped_block_keeps_no_link" "" \
+  "-p rs_alloc --features secure"
+
 echo
 if ((fail > 0)); then
   echo "GATE SELFTEST FAILED: $fail of $((pass + fail)) gates did not fire."
