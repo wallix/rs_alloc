@@ -8,7 +8,7 @@
 # ends with `if (!stopflag) _beginthread(exercise_heap, ...)`) and the
 # `runloops` phase before them breaks on elapsed time, so the amount of work the
 # benchmark does is an OUTPUT of how fast the allocator is. Measured: in one
-# second under callgrind rusty_alloc completed 2,525,001 operations against
+# second under callgrind rs_alloc completed 2,525,001 operations against
 # mimalloc's 1,745,458 - 45% more - so the aggregate instruction count reports a
 # 16% win as a 21% loss. It is nonetheless reproducible to +-0.006% for a FIXED
 # binary, which makes it more dangerous than an obviously noisy benchmark, not
@@ -16,12 +16,12 @@
 # count, so both arms do the same thing and two-point differencing applies.
 #
 # WHY THIS SCRIPT PARSES THE RAW FILE instead of copying `opscan2.sh`. That
-# script attributes cost by matching the SYMBOL NAME ("rusty_alloc" / "mi_"),
+# script attributes cost by matching the SYMBOL NAME ("rs_alloc" / "mi_"),
 # which works for a C benchmark because every hot symbol carries one of those.
 # It does NOT work here: the hot symbols of a C++ workload are
 # `operator new[](unsigned long)` and `operator delete[](void*, unsigned long)`,
 # which carry NEITHER allocator's name. Measured with name-matching this driver
-# reads 78.563 Ir/op for rusty_alloc against 63.628 for mimalloc - the opposite
+# reads 78.563 Ir/op for rs_alloc against 63.628 for mimalloc - the opposite
 # of the truth, because the pattern picks up source paths outside the allocator
 # on our side and misses the C++ exports on both.
 #

@@ -1,21 +1,21 @@
-# Openheimer run — rusty_alloc
+# Openheimer run — rs_alloc
 
-**Repo**: rusty_alloc (`f:/coding/rusty_alloc`)
+**Repo**: rs_alloc (`f:/coding/rs_alloc`)
 **Class(es)**: alloc — the process heap. Untrusted inputs are sizes, alignments, counts, and pointers handed to `free`/`realloc`.
 **Tier**: critical-path — every Remade crate that installs this as `#[global_allocator]` inherits its failure modes.
 **Commit SHA**: `6a5efabd0af458fe89591e3dcce226be22aa6877`
 **Date**: 2026-09-15
 **Operator**: Openheimer campaign (first Wave A unit — bottom of the supply chain)
-**Last use-protection-please audit**: [docs/plans/use-protection-please.md](use-protection-please.md) (workspace) · crate: `crates/rusty_alloc/docs/plans/use-protection-please.md`
+**Last use-protection-please audit**: [docs/plans/use-protection-please.md](use-protection-please.md) (workspace) · crate: `crates/rs_alloc/docs/plans/use-protection-please.md`
 **Threat model**: [docs/threat-model.md](../threat-model.md)
 **SECURITY.md**: yes
 **Eligibility (§3.7)**: **internal-only** — H-27 soak completes 2026-09-19; no 14-day Openheimer recert yet; public bounty fragment not enabled.
 
-**Red log (hand-off):** [`f:/coding/openheimer/docs/results/rusty_alloc_openheimer_results.md`](../../../openheimer/docs/results/rusty_alloc_openheimer_results.md) — append-only; this run file does not replace it.
+**Red log (hand-off):** [`f:/coding/openheimer/docs/results/rs_alloc_openheimer_results.md`](../../../openheimer/docs/results/rs_alloc_openheimer_results.md) — append-only; this run file does not replace it.
 
 **Disposition (2026-09-16, branch `openheimer-real`):** the campaign's working tree was SPLIT, not landed. §4 lists what landed (boundary validation: values a caller can choose, on cold paths or at zero local-path cost), what was withdrawn (guards on internal `unsafe fn` contracts that taxed the hot path — 139 of the 202 IDs), and the one fix the log claimed that had never been written (OH-11). Every number in §4 is from the release assembly, main against branch, Windows and Linux.
 
-Why this unit first: it sits under SpaceDB, Deputy, FFAI, remade_ffmpeg_rs, and every deliverable that pulls `rusty_alloc_default`. A panic, wrap, or silent double-free here is every product's bug.
+Why this unit first: it sits under SpaceDB, Deputy, FFAI, remade_ffmpeg_rs, and every deliverable that pulls `rs_alloc_default`. A panic, wrap, or silent double-free here is every product's bug.
 
 ---
 
@@ -23,11 +23,11 @@ Why this unit first: it sits under SpaceDB, Deputy, FFAI, remade_ffmpeg_rs, and 
 
 | Surface | Where it lives | Untrusted input | Probe pack | Standing test / fuzz target |
 |---|---|---|---|---|
-| Library alloc API | `crates/rusty_alloc/src/alloc.rs` | size, count, align, `*mut u8` | alloc | `tests/openheimer.rs`; openheimer `probes/rusty_alloc/tests/hostile.rs`; `tests/alloc_core.rs`; `tests/properties.rs`; `fuzz/fuzz_targets/alloc_ops.rs` |
+| Library alloc API | `crates/rs_alloc/src/alloc.rs` | size, count, align, `*mut u8` | alloc | `tests/openheimer.rs`; openheimer `probes/rs_alloc/tests/hostile.rs`; `tests/alloc_core.rs`; `tests/properties.rs`; `fuzz/fuzz_targets/alloc_ops.rs` |
 | Double-free / corruption | `page_push_local`, free-list | twice-freed / poisoned link | alloc | `tests/double_free.rs`; `tests/corruption.rs`; `fuzz/fuzz_targets/corruption.rs` |
 | Cross-thread free | `xthread` protocol | remote `free` | alloc | `fuzz/fuzz_targets/xthread.rs`; loom (cited in threat model) |
-| C ABI | `crates/rusty_alloc_ffi` | `mi_*` / malloc | alloc + bin | ffi crate tests; same core |
-| `#[global_allocator]` | `rusty_alloc_api` / `_override` / `_default` | the host process | alloc | `rusty_alloc_bench/tests/selfhost.rs` |
+| C ABI | `crates/rs_alloc_ffi` | `mi_*` / malloc | alloc + bin | ffi crate tests; same core |
+| `#[global_allocator]` | `rs_alloc_api` / `_override` / `_default` | the host process | alloc | `rs_alloc_bench/tests/selfhost.rs` |
 | `secure` / `blockmap` / `linkcheck` | features, off by default | hostile in-process attacker | alloc | `tests/secure.rs`; `tests/corruption.rs` (needs `--features secure`) |
 | no_std / chip | `prim::fixed`, `--cfg ra_single_threaded` | firmware region | alloc | compile_error without the cfg; Wave D overlap |
 | Supply chain | `deny.toml`, lockfile | crates.io | posture | H-07–H-14 completed in UPP |
@@ -50,7 +50,7 @@ Why this unit first: it sits under SpaceDB, Deputy, FFAI, remade_ffmpeg_rs, and 
 | F-10 integrity / substitution | supply chain | deny + lockfile |
 | F-11 differential lie | yes | mimalloc oracle / icount corpus (perf), not a security oracle |
 | F-12 deser gadget | n/a | — |
-| F-13 wasm blow-up | wasm prim | `rusty_alloc_wasm`; single-thread static TLS |
+| F-13 wasm blow-up | wasm prim | `rs_alloc_wasm`; single-thread static TLS |
 | F-14 supply-chain execute | no build.rs in core | deny policy |
 | F-15 authz skip | n/a | — |
 
@@ -65,7 +65,7 @@ Why this unit first: it sits under SpaceDB, Deputy, FFAI, remade_ffmpeg_rs, and 
 | Miri / sanitizer | CI miri on api + properties; ASan on fuzz soak | cited in UPP H-23/H-26 | Completed for Miri tests that exist | |
 | Differential corpus | mimalloc-bench / icount | perf, not fail-closed | N/A for Openheimer | |
 
-This run executed locally (2026-09-15): `cargo test -p rusty_alloc --test openheimer` in this repo, and `cargo test -p oh-rusty-alloc --test hostile` in `f:/coding/openheimer` (see audit log).
+This run executed locally (2026-09-15): `cargo test -p rs_alloc --test openheimer` in this repo, and `cargo test -p oh-rusty-alloc --test hostile` in `f:/coding/openheimer` (see audit log).
 
 ---
 
@@ -144,7 +144,7 @@ the function keeps no frame — see `page::remote_double_free` for the three
 tries that took); `malloc` 0 / 0; `malloc_aligned_at` 0 / 0; `realloc` +7 /
 +6; `realloc_aligned_at` +1 / +1; `page_extend` 0 / 0; `usable_size` 0 / 0;
 `remote_free` +4 / +4; `huge_alloc` +29 / −14 (cold). Unsafe census 909 →
-928, every site rowed in `crates/rusty_alloc/UNSAFE.md`.
+928, every site rowed in `crates/rs_alloc/UNSAFE.md`.
 
 ---
 
@@ -168,9 +168,9 @@ Do not paste `templates/SECURITY-bounty.md` into this repo yet.
 
 | Date | SHA | What changed |
 |---|---|---|
-| 2026-09-15 | 6a5efab | First Openheimer run. Added `tests/openheimer.rs`. **OH-rusty_alloc-5 found and fixed:** `is_aligned_to(x, 0)` was universally true. |
-| 2026-09-15 | 6a5efab | Campaign hostile pack lives in openheimer (`probes/rusty_alloc/tests/hostile.rs`). |
-| 2026-09-15 | 6a5efab | **OH-rusty_alloc-6 found and fixed:** `malloc_aligned_at` panicked (debug) / would wrap (release) on `offset = usize::MAX`. Checked placement in `bins::aligned_at_from`; oversize block and huge reservation are released on refuse. |
+| 2026-09-15 | 6a5efab | First Openheimer run. Added `tests/openheimer.rs`. **OH-rs_alloc-5 found and fixed:** `is_aligned_to(x, 0)` was universally true. |
+| 2026-09-15 | 6a5efab | Campaign hostile pack lives in openheimer (`probes/rs_alloc/tests/hostile.rs`). |
+| 2026-09-15 | 6a5efab | **OH-rs_alloc-6 found and fixed:** `malloc_aligned_at` panicked (debug) / would wrap (release) on `offset = usize::MAX`. Checked placement in `bins::aligned_at_from`; oversize block and huge reservation are released on refuse. |
 | 2026-09-15 | 6a5efab | **OH-12…16 found and fixed (uncommitted):** arena reserve mul; first-class heaps not abandoned on thread exit; huge-OS-page `pages*1GiB`; `manage_os_memory` null/overflow; `dupenv` EINVAL outs. See openheimer red log. |
 | 2026-09-15 | 6a5efab | **OH-17…22 found and fixed (uncommitted):** deferred-free re-entry stack overflow; `get_clamp` inverted; `get_size` KiB wrap; under-utilized perc overflow; subproc id assert; `chunk_alloc_n(0)`. |
 | 2026-09-15 | 6a5efab | **OH-23…26 found and fixed (uncommitted):** error/output hook re-entry stack overflow; `chunk_free_n` bitmap OOB; `mi_realpath` PATH_MAX cap. |

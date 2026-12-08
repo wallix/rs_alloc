@@ -1,0 +1,22 @@
+[package]
+name = "rs_alloc-wasm"
+description = "wasm32 self-test: exercises the allocator inside a WebAssembly VM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Not published: a test fixture whose only job is to be instantiated by
+# bench/wasm-selftest.mjs.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rs_alloc = { path = "../rs_alloc" }
+
+[lints]
+workspace = true

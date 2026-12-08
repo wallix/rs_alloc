@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           for f in secure linkcheck blockmap debug_checks; do
             echo "::group::--features $f"
-            cargo clippy -p rusty_alloc --all-targets --features "$f" -- -D warnings
+            cargo clippy -p rs_alloc --all-targets --features "$f" -- -D warnings
             echo "::endgroup::"
           done
       - name: test (all features)
@@ -70,12 +70,12 @@ jobs:
       # a test of the system allocator passed in debug on an allocation the
       # optimiser deletes in release. It also covers the no-unwind guard
       # where it matters: a build whose reachable panics are bounds checks.
-      - name: test (release, rusty_alloc-api with the Allocator suite)
-        run: cargo test --release -p rusty_alloc-api --features allocator-api
+      - name: test (release, rs_alloc-api with the Allocator suite)
+        run: cargo test --release -p rs_alloc-api --features allocator-api
       # And the destroyable-heap regression test in release, for the same
       # reason it was missed.
       - name: test (release, destroy never adopts)
-        run: cargo test --release -p rusty_alloc --test destroy_no_adopt
+        run: cargo test --release -p rs_alloc --test destroy_no_adopt
       # The shared light heap prototype (docs/plans/shared-light-heap.md) is a
       # cfg, so no step above builds it. Its gates are tests/shared_light_heap.rs;
       # the rest of the suite must also pass with it on, in both geometries.
@@ -90,8 +90,8 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then geometries=(""); fi
           for flags in "${geometries[@]}"; do
             echo "::group::--cfg ra_shared_light_heap $flags"
-            RUSTFLAGS="--cfg ra_shared_light_heap $flags" cargo test -p rusty_alloc -p rusty_alloc-api
-            RUSTFLAGS="--cfg ra_shared_light_heap $flags" cargo clippy -p rusty_alloc --all-targets -- -D warnings
+            RUSTFLAGS="--cfg ra_shared_light_heap $flags" cargo test -p rs_alloc -p rs_alloc-api
+            RUSTFLAGS="--cfg ra_shared_light_heap $flags" cargo clippy -p rs_alloc --all-targets -- -D warnings
             echo "::endgroup::"
           done
 
@@ -180,7 +180,7 @@ jobs:
       # they prove pure index/size arithmetic — so the exclusion does not
       # weaken them, but it is stated rather than hidden.
       - name: cargo kani
-        run: cargo kani -p rusty_alloc -Z unstable-options --ignore-global-asm
+        run: cargo kani -p rs_alloc -Z unstable-options --ignore-global-asm
 
   # H-26/H-27: the fuzz targets must BUILD and survive a short libFuzzer run
   # on every PR (the long soak runs on its own schedule; this catches a
@@ -238,11 +238,11 @@ jobs:
       # The second geometry is a full test run, not a build check: it changes
       # segment/slice/page arithmetic that most of the suite depends on.
       - name: test (small profile)
-        run: cargo test -p rusty_alloc
+        run: cargo test -p rs_alloc
         env:
           RUSTFLAGS: --cfg ra_small_profile
       - name: clippy (small profile)
-        run: cargo clippy -p rusty_alloc --all-targets -- -D warnings
+        run: cargo clippy -p rs_alloc --all-targets -- -D warnings
         env:
           RUSTFLAGS: --cfg ra_small_profile
       # `ra_aligned_region` restores the hosted segment mask on a fixed region
@@ -251,9 +251,9 @@ jobs:
       # that arm is tested, not just built.
       - name: test + clippy (aligned-region knob)
         run: |
-          cargo test -p rusty_alloc --lib prim::fixed
-          cargo test -p rusty_alloc --test region
-          cargo clippy -p rusty_alloc --all-targets -- -D warnings
+          cargo test -p rs_alloc --lib prim::fixed
+          cargo test -p rs_alloc --test region
+          cargo clippy -p rs_alloc --all-targets -- -D warnings
         env:
           RUSTFLAGS: --cfg ra_small_profile --cfg ra_single_threaded --cfg ra_aligned_region
       # `ra_segment_size="256k"` is the geometry a large-allocation consumer
@@ -262,8 +262,8 @@ jobs:
       # suite runs there -- a geometry that only builds is a geometry that rots.
       - name: test + clippy (256k segment geometry)
         run: |
-          cargo test -p rusty_alloc
-          cargo clippy -p rusty_alloc --all-targets -- -D warnings
+          cargo test -p rs_alloc
+          cargo clippy -p rs_alloc --all-targets -- -D warnings
         env:
           RUSTFLAGS: --cfg ra_small_profile --cfg ra_segment_size="256k"
       # The no_std build REFUSES to compile without `ra_single_threaded`: its
@@ -271,19 +271,19 @@ jobs:
       # opted into rather than inherited. The gate's negative case is asserted
       # below, in the same spirit as `prove the rules are not vacuous`.
       - name: clippy (no_std)
-        run: cargo clippy -p rusty_alloc --no-default-features -- -D warnings
+        run: cargo clippy -p rs_alloc --no-default-features -- -D warnings
         env:
           RUSTFLAGS: --cfg ra_single_threaded
       # The reentrancy detector only exists under `ra_single_threaded`, so the
       # normal test run cannot see it. An allocating ISR is the one bare-metal
       # failure that used to be an unbounded spin with no message.
       - name: reentrancy detector (single-context builds)
-        run: cargo test -p rusty_alloc --lib prim::fixed
+        run: cargo test -p rs_alloc --lib prim::fixed
         env:
           RUSTFLAGS: --cfg ra_single_threaded
       - name: prove the single-thread gate is not vacuous
         run: |
-          if cargo check -p rusty_alloc --no-default-features \
+          if cargo check -p rs_alloc --no-default-features \
                --target riscv32imac-unknown-none-elf 2>/dev/null; then
             echo "no_std built WITHOUT --cfg ra_single_threaded; the gate is gone" >&2
             exit 1
@@ -298,21 +298,21 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             for flags in "" "--cfg ra_small_profile"; do
               echo "::group::$target ${flags:-default geometry}"
-              RUSTFLAGS="--cfg ra_single_threaded $flags" cargo build -p rusty_alloc \
+              RUSTFLAGS="--cfg ra_single_threaded $flags" cargo build -p rs_alloc \
                 --no-default-features --target "$target"
               echo "::endgroup::"
             done
           done
-      # `rusty_alloc-api` is what a firmware actually depends on, so its
+      # `rs_alloc-api` is what a firmware actually depends on, so its
       # `no_std` path is gated too rather than assumed from the core crate.
-      - name: build rusty_alloc-api no_std
-        run: cargo build -p rusty_alloc-api --no-default-features --target riscv32imac-unknown-none-elf
+      - name: build rs_alloc-api no_std
+        run: cargo build -p rs_alloc-api --no-default-features --target riscv32imac-unknown-none-elf
         env:
           RUSTFLAGS: --cfg ra_small_profile --cfg ra_single_threaded
       # The `Allocator` impls name nothing outside `core`, so a firmware can
       # put a `Vec` in a heap too. Built, so that stays true.
-      - name: build rusty_alloc-api no_std with the Allocator impls
-        run: cargo build -p rusty_alloc-api --no-default-features --features allocator-api --target riscv32imac-unknown-none-elf
+      - name: build rs_alloc-api no_std with the Allocator impls
+        run: cargo build -p rs_alloc-api --no-default-features --features allocator-api --target riscv32imac-unknown-none-elf
         env:
           RUSTFLAGS: --cfg ra_small_profile --cfg ra_single_threaded
 
@@ -341,11 +341,11 @@ jobs:
       - name: build oracle arms
         run: bash oracle/build.sh
       - name: build the override shim
-        run: cargo build --release -p rusty_alloc-override
+        run: cargo build --release -p rs_alloc-override
       - name: instructions retired, all arms
         run: |
           set -o pipefail
-          RA_OVERRIDE_LIB="$PWD/target/release/librusty_alloc_override.so" \
+          RA_OVERRIDE_LIB="$PWD/target/release/librs_alloc_override.so" \
             bash bench/icount-arms.sh 2>&1 | tee icount.txt
       - name: publish the table
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -370,11 +370,11 @@ jobs:
           toolchain: 1.88.0
           targets: riscv32imac-unknown-none-elf, wasm32-unknown-unknown
       - name: the published crates build on the declared minimum
-        run: cargo +1.88.0 check --locked -p rusty_alloc -p rusty_alloc-api
+        run: cargo +1.88.0 check --locked -p rs_alloc -p rs_alloc-api
       - name: and for wasm32
-        run: cargo +1.88.0 check --locked -p rusty_alloc --target wasm32-unknown-unknown
+        run: cargo +1.88.0 check --locked -p rs_alloc --target wasm32-unknown-unknown
       - name: and bare metal
-        run: cargo +1.88.0 check --locked -p rusty_alloc-api --no-default-features --target riscv32imac-unknown-none-elf
+        run: cargo +1.88.0 check --locked -p rs_alloc-api --no-default-features --target riscv32imac-unknown-none-elf
         env:
           RUSTFLAGS: --cfg ra_small_profile --cfg ra_single_threaded
 
@@ -412,7 +412,7 @@ jobs:
           toolchain: nightly
           components: miri
       - name: miri (mock prim backend)
-        run: cargo +nightly miri test -p rusty_alloc ${{ matrix.args }}
+        run: cargo +nightly miri test -p rs_alloc ${{ matrix.args }}
 
   # The safe surface under miri. Until 2026-11 only the core crate ran there,
   # so `tests/api_miri.rs` ran under miri on a developer's machine or not at
@@ -435,8 +435,8 @@ jobs:
         with:
           toolchain: nightly
           components: miri
-      - name: miri (rusty_alloc-api, Allocator conformance)
-        run: cargo +nightly miri test -p rusty_alloc-api --features allocator-api --lib --test allocator_conformance --test api_miri
+      - name: miri (rs_alloc-api, Allocator conformance)
+        run: cargo +nightly miri test -p rs_alloc-api --features allocator-api --lib --test allocator_conformance --test api_miri
 
   # wasm is a shipped target, so it gets a gate that EXECUTES rather than one
   # that only compiles: `cargo test` cannot run wasm32-unknown-unknown, so the
@@ -453,11 +453,11 @@ jobs:
         with:
           node-version: "20"
       - name: check core for wasm32
-        run: cargo check -p rusty_alloc --target wasm32-unknown-unknown
+        run: cargo check -p rs_alloc --target wasm32-unknown-unknown
       - name: build wasm self-test
-        run: cargo build -p rusty_alloc-wasm --target wasm32-unknown-unknown --release
+        run: cargo build -p rs_alloc-wasm --target wasm32-unknown-unknown --release
       - name: run self-test inside a WebAssembly VM
-        run: node bench/wasm-selftest.mjs target/wasm32-unknown-unknown/release/rusty_alloc_wasm.wasm
+        run: node bench/wasm-selftest.mjs target/wasm32-unknown-unknown/release/rs_alloc_wasm.wasm
       # SIZE is a shipped property of a wasm allocator: every byte is downloaded
       # by every visitor to every page using it. Nothing measured it, so a
       # 3,700-byte-gzipped regression sat in the crate for its whole life until

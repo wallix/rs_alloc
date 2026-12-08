@@ -1,10 +1,10 @@
 //! One body of collection work, generic over the allocator the collections
 //! are built with, so three binaries can run the identical program:
 //!
-//! * `vec_global`: `std::alloc::Global`, which reaches rusty_alloc through
+//! * `vec_global`: `std::alloc::Global`, which reaches rs_alloc through
 //!   `#[global_allocator]` and the `__rust_alloc` shims (what every Rust
 //!   program on this allocator does today);
-//! * `vec_direct`: `RustyAlloc` as an `Allocator`, called directly;
+//! * `vec_direct`: `RsAlloc` as an `Allocator`, called directly;
 //! * `vec_heap`: a first-class `Heap`, by reference.
 //!
 //! The work is the three shapes `Vec` and `Box` put on an allocator: growth by

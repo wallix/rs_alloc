@@ -1,5 +1,5 @@
 # The object `tools/no-unwind-scan.sh` reads. One exported function per
-# `Allocator` method of `RustyAlloc` and of `Heap`, linked with fat LTO into a
+# `Allocator` method of `RsAlloc` and of `Heap`, linked with fat LTO into a
 # single module, so the emitted assembly holds exactly the code those twelve
 # methods can reach and nothing else. If no panic is reachable from them, that
 # assembly names no panic entry point; the scan counts the names.
@@ -18,7 +18,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty_alloc-api = { path = "../../crates/rusty_alloc_api", features = ["allocator-api"] }
+rs_alloc-api = { path = "../../crates/rs_alloc_api", features = ["allocator-api"] }
 
 [features]
 # Adds one export that can panic, for the scan to prove its pattern fires.

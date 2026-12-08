@@ -5,7 +5,7 @@
 #
 # `core::alloc::Allocator`'s contract says none of its methods may unwind, and
 # the standard library's own source calls that load-bearing. The impls in
-# `rusty_alloc_api::allocator` meet it with a guard that aborts on an unwind.
+# `rs_alloc_api::allocator` meet it with a guard that aborts on an unwind.
 # The guard is there because of what this script measures: the allocator
 # indexes its own tables, and where the optimiser could not prove an index in
 # range the release build keeps a bounds check, whose failure is a panic.
@@ -13,9 +13,9 @@
 # the guard has to cover, and an instruction or two on the way past it.
 #
 # The count reached zero on 2026-12-02, and the guard is now OFF where this
-# scan proves the build (`rusty_alloc::NO_UNWIND_PROVEN`: x86-64 Linux, no
+# scan proves the build (`rs_alloc::NO_UNWIND_PROVEN`: x86-64 Linux, no
 # debug assertions, opt-level 2 or 3, default features), worth 27.6
-# instructions per step on `Vec::new_in(RustyAlloc)` (`docs/opps.md`). So on
+# instructions per step on `Vec::new_in(RsAlloc)` (`docs/opps.md`). So on
 # that host zero is a hard gate, in both passes below: a site that comes back
 # is a path on which an `Allocator` method would unwind with no guard.
 #
@@ -81,7 +81,7 @@ census() { # file
       s = $1; sub(/:.*$/, "", s); if (s !~ /^[.]?L/) sym = s
     }
     $0 ~ pat && $0 !~ not && $0 !~ /^[ \t]*[.]/ &&
-    (sym ~ /rusty_alloc/ || sym ~ /^_?probe_(global|heap)_/) && sym !~ /AbortOnUnwind/ {
+    (sym ~ /rs_alloc/ || sym ~ /^_?probe_(global|heap)_/) && sym !~ /AbortOnUnwind/ {
       t = $NF; sub(/@.*$/, "", t); c[sym " -> " t]++
     }
     END { for (k in c) printf "%4d  %s\n", c[k], k }
@@ -120,7 +120,7 @@ echo
 # profile, no LTO, sixteen codegen units. A bound the optimiser proved only by
 # inlining across crates under fat LTO would come back here. Read from the
 # linked object (`objdump`), where `--gc-sections` has dropped what the
-# exports cannot reach. `rusty_alloc::NO_UNWIND_PROVEN` drops the guard on
+# exports cannot reach. `rs_alloc::NO_UNWIND_PROVEN` drops the guard on
 # x86-64 Linux, so on that host this count must be zero, not just no worse.
 default_scan() { # extra cargo args... -> census of the linked .so
   local dir="$CARGO_TARGET_DIR-default"
@@ -143,7 +143,7 @@ default_scan() { # extra cargo args... -> census of the linked .so
     /\(%rip\)/ && /# [0-9a-f]+ </ { a = $0; sub(/.*# /, "", a); sub(/ .*/, "", a); if (a in got) $0 = $0 " " got[a] }
     /^[0-9a-f]+ <.*>:$/ { sym = $2; gsub(/[<>:]/, "", sym) }
     /call|jmp/ && $0 ~ pat && $0 !~ not &&
-    (sym ~ /rusty_alloc/ || sym ~ /^probe_(global|heap|selftest)_/) && sym !~ /AbortOnUnwind/ {
+    (sym ~ /rs_alloc/ || sym ~ /^probe_(global|heap|selftest)_/) && sym !~ /AbortOnUnwind/ {
       t = $NF; gsub(/[<>]/, "", t); sub(/@.*$/, "", t); c[sym " -> " t]++
     }
     END { for (k in c) printf "%4d  %s\n", c[k], k }
@@ -162,7 +162,7 @@ if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] && command -v objdump
   if [ "$mode" != "--update" ] && [ "$dflt_total" -gt 0 ]; then
     echo "$dflt"
     echo "NO-UNWIND DEFAULT PROFILE FAILED: $dflt_total sites, and the guard is off on this target"
-    echo "(rusty_alloc::NO_UNWIND_PROVEN). Make each index provable without LTO, as above."
+    echo "(rs_alloc::NO_UNWIND_PROVEN). Make each index provable without LTO, as above."
     exit 1
   fi
   echo

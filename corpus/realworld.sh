@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real-world validation sweep: run REAL open-source programs on rusty_alloc via
+# Real-world validation sweep: run REAL open-source programs on rs_alloc via
 # LD_PRELOAD (the same interposition path mimalloc uses), against the oracle
 # mimalloc and glibc.
 #
@@ -15,7 +15,7 @@
 # Usage: realworld.sh [workload ...]   (default: all)
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 work="${WORK:-/tmp/rw}"; mkdir -p "$work"; cd "$work"
 

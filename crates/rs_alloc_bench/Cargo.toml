@@ -1,0 +1,26 @@
+[package]
+name = "rs_alloc-bench"
+description = "Tier-B native harness + allocation-trace record/replay + G1/G2 gates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Not published: dev harness (Tier-B benches, trace record/replay, G1/G2 gates).
+publish = false
+
+[[bin]]
+name = "rabench"
+path = "src/main.rs"
+
+[dependencies]
+rs_alloc = { path = "../rs_alloc" }
+
+[dev-dependencies]
+rs_alloc-api = { path = "../rs_alloc_api" }
+libloading = "0.8"
+
+[lints]
+workspace = true

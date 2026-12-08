@@ -1,4 +1,4 @@
-# wasm-size — what rusty_alloc costs a browser, what it cost twice, and what it buys
+# wasm-size — what rs_alloc costs a browser, what it cost twice, and what it buys
 
 **Source:** a GitHub message from someone integrating the crate, reporting
 **+12 % on their gzipped wasm bundle**. Written 2026-09-08 against `main` at
@@ -26,7 +26,7 @@ strip = true
 
 A minimal consumer allocates, frees, resizes and returns a number. **Arm A** is
 the Rust default for `wasm32-unknown-unknown` (dlmalloc). **Arm B** adds one
-line — `#[global_allocator] static A: RustyAlloc = RustyAlloc;` — and changes
+line — `#[global_allocator] static A: RsAlloc = RsAlloc;` — and changes
 nothing else.
 
 **The null arm matters more than usual here.** The first attribution pass
@@ -37,8 +37,8 @@ change made on the strength of the first reading (removing `format!` from
 difference** between the two modules' function tables, never a per-module bucket:
 
 ```
-rusty_alloc ADDS    14,659 B of functions
-rusty_alloc REMOVES  8,012 B of dlmalloc
+rs_alloc ADDS    14,659 B of functions
+rs_alloc REMOVES  8,012 B of dlmalloc
 net                 +6,236 B of code
 ```
 
@@ -66,7 +66,7 @@ added to the condition.
 | | raw | gzip | overhead |
 |---|---:|---:|---:|
 | dlmalloc (Rust default) | 15,536 | 6,706 | — |
-| rusty_alloc, as reported | 34,285 | 14,466 | **+7,760 gz** |
+| rs_alloc, as reported | 34,285 | 14,466 | **+7,760 gz** |
 | + env pass gated off wasm | 26,105 | 10,766 | +4,060 gz |
 | + single-`static` TLS on wasm | **25,734** | **10,535** | **+3,829 gz** |
 
@@ -110,7 +110,7 @@ Recorded because each looked promising and each cost a measurement.
 ## 5. Also found: your build paths ship in the artifact
 
 The data section carried absolute paths from panic locations —
-`F:\coding\rusty_alloc\crates\...` and `C:\Users\<name>\.rustup\...` — in every
+`F:\coding\rs_alloc\crates\...` and `C:\Users\<name>\.rustup\...` — in every
 published module. `--remap-path-prefix` fixes it on stable (Cargo's `trim-paths`
 is still nightly as of 1.98). Worth ~29 bytes gzipped; the point is not leaking
 a developer's username and directory layout to everyone who downloads the page.
@@ -132,7 +132,7 @@ a developer's username and directory layout to everyone who downloads the page.
 ## 8. And what the bytes buy — speed, in a real VM
 
 Size was measured for two rounds before anyone asked the other half of the
-question. **Is rusty_alloc faster than the allocator it replaces on wasm?** If
+question. **Is rs_alloc faster than the allocator it replaces on wasm?** If
 not, +3,829 gzipped bytes is indefensible at any size.
 
 Same discipline as the ESP32 harness: one source, `--cfg` picks the allocator,
@@ -140,7 +140,7 @@ a FLOOR arm that allocates nothing, volatile touches folded into a checksum the
 optimiser cannot elide past, seeded size sequences, best-of-7, run under node, and `bench/wasm-speed/` so it is re-derivable.
 Nanoseconds per allocate/free pair, net of the floor:
 
-| workload | dlmalloc | rusty_alloc | |
+| workload | dlmalloc | rs_alloc | |
 |---|---:|---:|---|
 | **churn: 64 live, random 8-512 B** | ~71-78 | ~10-15 | **4.9-7.3x faster** |
 | 2048 B tight alloc/free | ~9-14 | ~16-22 | 0.55-0.83x |
@@ -155,7 +155,7 @@ rather than ratios, because a harness with +/-25 % between-process variance
 cannot resolve a 10 % effect and should not pretend to.
 
 **The floor caught a broken first measurement.** It reported 5.2 ns/op for
-dlmalloc and 0.6 ns/op for rusty_alloc — for *identical* code that allocates
+dlmalloc and 0.6 ns/op for rs_alloc — for *identical* code that allocates
 nothing. V8 tiers wasm up per code path, and only one branch had been warmed.
 The harness now warms every branch and prints a warning if the two floors differ
 by more than 25 %, because a floor that differs is a harness measuring itself.
@@ -312,7 +312,7 @@ case is neutral rather than better.
 
 **Correctness, all green on the same build:** 109 tests / 33 suites default,
 90 / 19 at the small profile, clippy `-D warnings` on default / small profile /
-`no_std`, `riscv32imac` and `riscv32imafc` at both geometries, `rusty_alloc-api`
+`no_std`, `riscv32imac` and `riscv32imafc` at both geometries, `rs_alloc-api`
 `no_std`, the wasm self-test's waste gate inside a real VM, and on hardware both
 the 68 KiB footprint kill test (`used` 69,632, `PEAK` 4,914 -- unchanged) and
 the eight-test stress battery (capacity flat at 240, same passes, churn nulls

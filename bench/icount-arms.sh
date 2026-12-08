@@ -15,7 +15,7 @@
 # cannot resolve.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 # jemalloc arm. The README quotes a vs-jemalloc column; that number used to come
 # from a one-off invocation, which meant nothing in this repo could re-derive

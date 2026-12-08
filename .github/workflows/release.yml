@@ -44,12 +44,12 @@ jobs:
       - name: generate SBOMs
         run: |
           mkdir -p sbom
-          cargo cyclonedx --manifest-path crates/rusty_alloc/Cargo.toml \
+          cargo cyclonedx --manifest-path crates/rs_alloc/Cargo.toml \
             --format json --all-features --spec-version 1.5
-          cargo cyclonedx --manifest-path crates/rusty_alloc_api/Cargo.toml \
+          cargo cyclonedx --manifest-path crates/rs_alloc_api/Cargo.toml \
             --format json --all-features --spec-version 1.5
-          mv crates/rusty_alloc/rusty_alloc.cdx.json sbom/
-          mv crates/rusty_alloc_api/rusty_alloc-api.cdx.json sbom/
+          mv crates/rs_alloc/rs_alloc.cdx.json sbom/
+          mv crates/rs_alloc_api/rs_alloc-api.cdx.json sbom/
           ls -la sbom/
 
       # H-38: checksums make tampering detectable after the fact, which is

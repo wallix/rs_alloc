@@ -15,7 +15,7 @@ import shutil
 import sys
 
 root = sys.argv[1]
-src = root + "/crates/rusty_alloc/src/"
+src = root + "/crates/rs_alloc/src/"
 bak = root + "/bench/issue63/.bak/"
 FILES = ["segment.rs", "page.rs", "os.rs"]
 if len(sys.argv) > 2 and sys.argv[2] == "off":

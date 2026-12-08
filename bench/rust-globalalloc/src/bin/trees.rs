@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 #[global_allocator]
-static A: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static A: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 enum Node { Leaf(u64), Pair(Box<Node>, Box<Node>) }
 

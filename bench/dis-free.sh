@@ -5,7 +5,7 @@
 # sequence those come from. Use it when the profile blames inlined core code
 # (`ptr/mut_ptr.rs`) that has no source on the box to annotate.
 set -uo pipefail
-L="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+L="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 sym="${1:-free}"
 n="${2:-70}"
 dis="$HOME/ra_dis.txt"

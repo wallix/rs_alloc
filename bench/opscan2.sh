@@ -16,7 +16,7 @@
 # (per-object attribution). Deterministic: no clock, no pinning, no repeats.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_opscan"
 gcc -O2 -o "$BIN" "$root/bench/opscan.c" || exit 1
@@ -29,7 +29,7 @@ OPS="${OPS:-small:100000 med:100000 big:50000 large:20000 calloc:100000 batch_li
 # object on continuation lines, so grepping the .so path silently dropped every
 # line after the first for whichever allocator had many symbols. That made our
 # side look 2-4x cheaper than it is - caught because the result disagreed in
-# SIGN with the whole-process estimator. Our lines all carry "rusty_alloc" in
+# SIGN with the whole-process estimator. Our lines all carry "rs_alloc" in
 # the source path or the demangled symbol; mimalloc's carry "mimalloc" or the
 # "mi_" prefix.
 alloc_ir() {
@@ -58,7 +58,7 @@ printf "%-12s %9s %9s %9s %8s\n" "---" "----" "----" "----" "----"
 rows=$(mktemp)
 for spec in $OPS; do
     op="${spec%%:*}"; n="${spec##*:}"
-    ra=$(per_op "$RA" "rusty_alloc" "$op" "$n")
+    ra=$(per_op "$RA" "rs_alloc" "$op" "$n")
     mi=$(per_op "$MI" "mimalloc|:mi_|:(malloc|free|calloc|realloc|posix_memalign|malloc_usable_size)\b" "$op" "$n")
     awk -v op="$op" -v ra="$ra" -v mi="$mi" 'BEGIN{
         d=ra-mi; r=(mi>0? ra/mi : 0);

@@ -8,7 +8,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rusty_alloc::alloc;
+use rs_alloc::alloc;
 
 const MAX_LIVE: usize = 256;
 const MAX_TOTAL_USABLE: usize = 64 << 20; // 64 MiB cap per input

@@ -20,7 +20,7 @@ matters more to our numbers than anything in 1.100 itself.
 ## Bottom line
 
 1. **Nothing is broken for users today.** Under 1.100.0 the workspace builds,
-   clippy is clean on Windows, and the `rusty_alloc` and `rusty_alloc-api`
+   clippy is clean on Windows, and the `rs_alloc` and `rs_alloc-api`
    suites pass. Users compile us with *their* toolchain, so anyone who
    upgraded today is already running 2.5.0 under 1.100 and LLVM 23.
 2. **Our own CI would fail if we bumped the pin as-is.** One new lint fires on
@@ -43,8 +43,8 @@ matters more to our numbers than anything in 1.100 itself.
 |---|---|---|
 | P0 | `bf1fd3a` | Every crate inherits `rust-version` and `homepage`; the six libc allocation exports are `unsafe extern "C"`; the division scans find their `.s` under either Cargo layout and exit non-zero when they cannot run |
 | P1 | `afdfceb` | Pin 1.97.1 -> 1.100.0 in `rust-toolchain.toml`, `ci.yml`, `release.yml`, with the measurement in `docs/opps.md` ("Toolchain") |
-| P2, P3 | `bb87176` | `Allocator` for `RustyAlloc` and `Heap` behind `allocator-api`; the `Heap::alloc` alignment fix; the conformance suite; the no-unwind scan; the `msrv` job and the other CI steps |
-| P5 | `38d1222` | The three-day dependency cooldown. (It also denied `unused_dependencies`; that was undone the next day: under miri `libc` is legitimately unused, and the denial stopped `cargo miri test -p rusty_alloc` before it compiled) |
+| P2, P3 | `bb87176` | `Allocator` for `RsAlloc` and `Heap` behind `allocator-api`; the `Heap::alloc` alignment fix; the conformance suite; the no-unwind scan; the `msrv` job and the other CI steps |
+| P5 | `38d1222` | The three-day dependency cooldown. (It also denied `unused_dependencies`; that was undone the next day: under miri `libc` is legitimately unused, and the denial stopped `cargo miri test -p rs_alloc` before it compiled) |
 | Follow-up | the commit that added this section | The API crate under miri as its own CI job (`miri-api`) with trimmed sizes; the wasm size baseline; this outcome |
 
 ### Where the plan was wrong, and what building it found
@@ -57,7 +57,7 @@ matters more to our numbers than anything in 1.100 itself.
    intact, but the contract does not say "cannot fire". So the impls run every
    method under a guard that aborts on an unwind, in every build, and the count
    is a ratchet (`tools/no-unwind-baseline.txt`).
-2. **The direct route is at parity, not below.** `Vec::new_in(RustyAlloc)` is
+2. **The direct route is at parity, not below.** `Vec::new_in(RsAlloc)` is
    1.0 % cheaper than the global route without the guard (2,507.89 against
    2,533.37 instructions per step) and 0.08 % dearer with it (2,535.48). The
    plan's target of "at or below" is met only when the 28 sites are gone.
@@ -69,8 +69,8 @@ matters more to our numbers than anything in 1.100 itself.
    three tiers are now `GlobalAlloc::alloc`'s. This is a soundness fix for
    wasm32 and riscv32 users of `Heap`, and a reason to release.
 4. **CI's miri job never ran the API crate.** `tests/api_miri.rs` existed for
-   it and the hardening registry cited it, but the job runs `-p rusty_alloc`
-   only. It now runs `-p rusty_alloc-api --features allocator-api` as well.
+   it and the hardening registry cited it, but the job runs `-p rs_alloc`
+   only. It now runs `-p rs_alloc-api --features allocator-api` as well.
 5. **Declaring the minimum version switched on a lint that enforces it.**
    With `rust-version` inherited, clippy's `incompatible_msrv` checks every
    item against 1.88. It found nothing in the existing code and all 40 uses in
@@ -112,7 +112,7 @@ Run on the branch's final tree with Rust 1.100.0, unless a row says otherwise.
 | `no_std` with `allocator-api`, riscv32 | builds |
 | Poison: twelve breakages of the impls | twelve caught, none survived; six kept in `tools/gate-selftest.sh`, all six fire |
 | Miri (nightly 2026-11-09), the conformance suite and `tests/api_miri.rs` | 34 of 34 and 5 of 5: no undefined behaviour, no leak. Run twice: at larger sizes (32 minutes on a busy machine) and at the trimmed sizes the `miri-api` job uses (about a quarter of that) |
-| Miri on the core crate, full (`cargo miri test -p rusty_alloc`), on the final tree after the heap fast paths and the no-adopt fix | 29 test binaries, 134 passed, 0 failed, no undefined behaviour, no leak; 3 h 26 min on a busy machine (2026-11-13) |
+| Miri on the core crate, full (`cargo miri test -p rs_alloc`), on the final tree after the heap fast paths and the no-adopt fix | 29 test binaries, 134 passed, 0 failed, no undefined behaviour, no leak; 3 h 26 min on a busy machine (2026-11-13) |
 | Unsafe census ratchet | 1,208, baseline and `UNSAFE.md` updated |
 | No-unwind ratchet (Linux) | 28 sites, baseline 28; the self-test fires |
 | Division scans under 1.97.1 and 1.100.0 | the same counts under both; the self-test fires under both |
@@ -165,13 +165,13 @@ uncommitted vein 10 change.
 |---|---|
 | `clippy --workspace --all-targets --all-features` (Windows host) | clean in our code; 2 Cargo manifest warnings (see P0) |
 | `clippy --workspace --all-features --target x86_64-unknown-linux-gnu` | **1 warning**: `suspicious_runtime_symbol_definitions` on `malloc` |
-| `cargo test -p rusty_alloc -p rusty_alloc-api` (debug, Windows) | all pass |
-| `build -p rusty_alloc --no-default-features --cfg ra_single_threaded`, `riscv32imac-unknown-none-elf` | builds |
-| `check -p rusty_alloc-wasm --target wasm32-unknown-unknown` | builds |
+| `cargo test -p rs_alloc -p rs_alloc-api` (debug, Windows) | all pass |
+| `build -p rs_alloc --no-default-features --cfg ra_single_threaded`, `riscv32imac-unknown-none-elf` | builds |
+| `check -p rs_alloc-wasm --target wasm32-unknown-unknown` | builds |
 | `rustc --release -- --emit asm` output location | moved: `release/build/<pkg>/<hash>/out/*.s`; `release/deps/` no longer exists |
-| Final libraries (`release/rusty_alloc_override.dll`, `.rlib`) | same place as before |
+| Final libraries (`release/rs_alloc_override.dll`, `.rlib`) | same place as before |
 | `Allocator` prototype (3 tests) | pass on 1.100.0; 31 × `E0658` on 1.97.1, as expected |
-| crates.io metadata for `rusty_alloc` and `rusty_alloc-api` 2.5.0 | `rust_version` is empty |
+| crates.io metadata for `rs_alloc` and `rs_alloc-api` 2.5.0 | `rust_version` is empty |
 
 **Not run under 1.100:** the Linux and macOS test suites, release-mode tests,
 miri, loom, the Kani proofs, the fuzz targets, `cargo deny` / `cargo vet`, the
@@ -207,14 +207,14 @@ None of these needs the toolchain bump, and all of them should land before it.
 `rust-version = "1.88"` under `[workspace.package]`, but no member has
 `rust-version.workspace = true`. Add it to all six crates.
 
-- Then prove it: add a CI job that builds `rusty_alloc` and `rusty_alloc-api`
+- Then prove it: add a CI job that builds `rs_alloc` and `rs_alloc-api`
   on 1.88. There is no such job today, so 1.88 is a claim nobody has tested.
   If it fails, raise the number to what actually builds and say so in the
   changelog.
 - Same warning for `homepage`: inherit it in the published crates or drop it.
 
 **P0.2 Make `malloc` match the signature the compiler expects.**
-`crates/rusty_alloc_override/src/lib.rs:20` exports `pub extern "C" fn malloc`;
+`crates/rs_alloc_override/src/lib.rs:20` exports `pub extern "C" fn malloc`;
 1.100 expects `unsafe extern "C" fn(usize) -> *mut c_void`. Change the
 signature rather than allowing the lint.
 
@@ -234,7 +234,7 @@ signature rather than allowing the lint.
   Cargo's JSON messages, which is the interface Cargo now recommends.
 - Keep the self-test's rule: no file found is a failure, never a pass.
 
-**P0.4 Correct the README.** `crates/rusty_alloc_api/README.md:23` says the
+**P0.4 Correct the README.** `crates/rs_alloc_api/README.md:23` says the
 crate offers "`Allocator` — the unstable `allocator_api` trait, behind a
 feature". No such impl or feature exists in `src/`. Either remove the line now
 or land it with P2 as a true statement about the stable trait.
@@ -282,7 +282,7 @@ users' builds are unaffected by when we move it.
 **After the bump:** update the README's performance section and the toolchain
 it names, since the published ratios against mimalloc were taken on 1.97.1.
 
-## P2 — implement `Allocator` in `rusty_alloc-api`
+## P2 — implement `Allocator` in `rs_alloc-api`
 
 ### What was stabilised
 
@@ -310,11 +310,11 @@ pub unsafe trait Allocator {
 
 ### What to build
 
-1. `unsafe impl Allocator for RustyAlloc`: the zero-sized global handle.
+1. `unsafe impl Allocator for RsAlloc`: the zero-sized global handle.
 2. `unsafe impl Allocator for Heap`. Users write `Vec::new_in(&heap)`; the
    standard `&A` impl carries the borrow, so no block can outlive the heap in
    safe code. This is the "lifetime-carrying `Allocator` impl" that the comment
-   at `crates/rusty_alloc_api/src/lib.rs:44` promised for destroyable heaps.
+   at `crates/rs_alloc_api/src/lib.rs:44` promised for destroyable heaps.
 3. A `Heap` realloc path. `Heap` exposes no realloc today, so `grow` and
    `shrink` would fall back to allocate-copy-free. The core already has
    `alloc::heap_realloc` (`alloc.rs:2784`); wire it in.
@@ -343,7 +343,7 @@ to be argued for our impls, not assumed.
 | `grow` / `shrink` may change the alignment | `GlobalAlloc::realloc` never does | Use realloc when the alignment is unchanged, allocate-copy-free otherwise |
 | `grow_zeroed` must zero the new tail | New requirement for us | Zero from `old.size()` to `new.size()` after the realloc |
 | A failed `grow` / `shrink` leaves the old block valid | Our realloc returns null without freeing | Add a test that forces the failure |
-| Equivalence between allocator values | All `RustyAlloc` are equivalent; `&Heap` is equivalent to its `Heap` | Do not declare `Heap` equivalent to `RustyAlloc`, even though `free` is heap-agnostic. It keeps the destroyable case sound |
+| Equivalence between allocator values | All `RsAlloc` are equivalent; `&Heap` is equivalent to its `Heap` | Do not declare `Heap` equivalent to `RsAlloc`, even though `free` is heap-agnostic. It keeps the destroyable case sound |
 | Thread safety | `Heap` holds a raw pointer, so it is neither `Send` nor `Sync`; `Vec<T, &Heap>` is therefore not `Send` | Lock this in with a `compile_fail` doctest |
 
 ### Two design decisions already settled by the evidence
@@ -366,7 +366,7 @@ to be argued for our impls, not assumed.
 - Add the same cases to `tests/api_miri.rs`.
 - Poison each special case (zero-size, the zeroed tail, the alignment-change
   arm) and confirm a test fails. A case no test can break is a coverage gap.
-- New census arm: `Vec<T, RustyAlloc>` push/grow against `Vec<T>` under
+- New census arm: `Vec<T, RsAlloc>` push/grow against `Vec<T>` under
   `#[global_allocator]`. The direct path skips the `__rust_alloc` shims and
   sees the layout as a constant, so the target is at or below the global path
   per operation. Measure it; do not assume it.
@@ -380,12 +380,12 @@ crates.io through release-plz, so the full pre-push gate set applies.
 
 | Crate | Change |
 |---|---|
-| `rusty_alloc` (core) | None required. Confirm the bump in P1 |
-| `rusty_alloc-api` | P0.1, P0.4, P2 |
-| `rusty_alloc-ffi` | None found. Re-run clippy on Linux and macOS under 1.100 |
-| `rusty_alloc-override` | P0.2 |
-| `rusty_alloc-wasm` | Re-baseline the size after LLVM 23. WASI SDK 33 → 34 does not affect `wasm32-unknown-unknown` |
-| `rusty_alloc-bench`, `bench/rust-globalalloc`, `fuzz` | Rebuild on 1.100; add the `Allocator` census arm from P2 |
+| `rs_alloc` (core) | None required. Confirm the bump in P1 |
+| `rs_alloc-api` | P0.1, P0.4, P2 |
+| `rs_alloc-ffi` | None found. Re-run clippy on Linux and macOS under 1.100 |
+| `rs_alloc-override` | P0.2 |
+| `rs_alloc-wasm` | Re-baseline the size after LLVM 23. WASI SDK 33 → 34 does not affect `wasm32-unknown-unknown` |
+| `rs_alloc-bench`, `bench/rust-globalalloc`, `fuzz` | Rebuild on 1.100; add the `Allocator` census arm from P2 |
 | `tools/`, `bench/*.sh` | P0.3. The `bench` scripts read only final libraries, which have not moved |
 
 ## P4 — optional, after the required work
@@ -397,7 +397,7 @@ crates.io through release-plz, so the full pre-push gate set applies.
 - **Sample-based profile-guided builds** (`-Cprofile-sample-use`). Applies only
   to the `cdylib` we link ourselves; `rlib` users compile us with their own
   flags. Treat it as a per-workload hypothesis and test it against each one.
-- **Unstable marker traits.** `RustyAlloc` meets the requirements of
+- **Unstable marker traits.** `RsAlloc` meets the requirements of
   `StaticAllocator` and `GlobalAllocator`. Implement them when they stabilise;
   watch tracking issue 163177.
 
@@ -451,7 +451,7 @@ An estimate, with the evidence it rests on.
 - **Demand is real.** On crates.io, over the last 90 days: `allocator-api2`
   (the stable polyfill of this trait) 180 million downloads, `bumpalo` 201
   million, `hashbrown` 894 million. For scale: `mimalloc` 26 million,
-  `tikv-jemallocator` 27 million, `rusty_alloc` 52 thousand.
+  `tikv-jemallocator` 27 million, `rs_alloc` 52 thousand.
 - **For us:** most users take `#[global_allocator]`, which has not changed, so
   the `Allocator` impl will not move adoption by itself in the near term. It
   is cheap, it makes first-class heaps usable with standard collections under

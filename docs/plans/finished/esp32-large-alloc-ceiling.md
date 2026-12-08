@@ -2,7 +2,7 @@
 
 Reported 2026-09-09 from the `rusty_zstd` bare-metal work. Measured on real
 silicon, not inferred: ESP32-S3 rev v0.2, `xtensa-esp32s3-none-elf`,
-`rusty_alloc 2.0.5` + `rusty_alloc-api 2.0.5` from crates.io, built
+`rs_alloc 2.0.5` + `rs_alloc-api 2.0.5` from crates.io, built
 `default-features = false` with `--cfg ra_single_threaded --cfg
 ra_small_profile`, region handed over as
 `prim::fixed::Region<{ good_region_size(N) }>` exactly as the README prescribes.
@@ -15,7 +15,7 @@ section 9 says which half is which.
 ## The one-paragraph version
 
 In a **256 KiB region (four 64 KiB segments, 262,144 bytes reported usable)**,
-`rusty_alloc` serves **exactly one** 64 KiB allocation. The second fails. At
+`rs_alloc` serves **exactly one** 64 KiB allocation. The second fails. At
 that moment 64 KiB is live and **192 KiB of the region is unused**.
 
 ## Minimal reproduction, no zstd involved
@@ -23,7 +23,7 @@ that moment 64 KiB is live and **192 KiB of the region is unused**.
 ```rust
 static REGION: Region<{ good_region_size(256 * 1024) }> = Region::new();
 #[global_allocator]
-static ALLOC: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static ALLOC: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 // in main, after REGION.give().unwrap():
 let mut big: Vec<Vec<u8>> = Vec::new();
@@ -83,7 +83,7 @@ round-trips at levels 1, 3 and 5 on the S3). It allocates its match tables in
 units of tens of kilobytes, including 64 KiB and larger. Against `esp-alloc
 0.11` on **the same firmware source, one cargo feature apart**:
 
-| | esp-alloc 0.11 | rusty_alloc 2.0.5 |
+| | esp-alloc 0.11 | rs_alloc 2.0.5 |
 |---|---|---|
 | 8 KiB payload, L1/L3/L5 round trip | **PASS** | **OOM** |
 | peak heap the workload needs | 175,832 B | (never reached) |
@@ -93,14 +93,14 @@ units of tens of kilobytes, including 64 KiB and larger. Against `esp-alloc
 The 320 KiB row is the ceiling on this part: RAM is a fixed map, so a bigger
 region comes straight out of `.stack` until the linker refuses. There is
 therefore **no region size on an ESP32-S3 at which this consumer can use
-rusty_alloc**, which is why this is worth your time even if the behaviour turns
+rs_alloc**, which is why this is worth your time even if the behaviour turns
 out to be intended.
 
 Static cost, for completeness, both arms at the same 192 KiB budget on the
 linked ELF (`.data + .bss + .stack` sums to a constant, so the stack column is
 the one that moves):
 
-| | esp-alloc | rusty_alloc | delta |
+| | esp-alloc | rs_alloc | delta |
 |---|---|---|---|
 | `.bss` | 196,728 | 198,788 | +2,060 |
 | `.data` | 2,432 | 2,356 | −76 |
@@ -112,7 +112,7 @@ says it does.
 
 ## Against the README
 
-`README.md` states the floor as *"64 KiB for `rusty_alloc` ... against 8 KiB for
+`README.md` states the floor as *"64 KiB for `rs_alloc` ... against 8 KiB for
 `esp-alloc`"*, with *"a size-class page allocator's [floor] is (classes touched)
 x (page size), independent of bytes requested"*, and adds that the floor
 *"amortises as the working set grows"*.
@@ -216,7 +216,7 @@ span the allocator packs three-to-a-segment. Same board, same 256 KiB region:
 
 Their kill test — *"PASSES WHEN: at least 3 succeed"* — **passes**. The
 claim that "there is no region size on an ESP32-S3 at which this consumer can
-use rusty_alloc" no longer holds: 256 KiB at this geometry serves 3 x 64 KiB
+use rs_alloc" no longer holds: 256 KiB at this geometry serves 3 x 64 KiB
 with 56 KiB of slices left for everything smaller, inside the 320 KiB ceiling.
 
 **What was NOT verified, stated plainly.** The kill test in section 8 was run,

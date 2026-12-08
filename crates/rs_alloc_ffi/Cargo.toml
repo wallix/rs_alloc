@@ -1,0 +1,27 @@
+[package]
+name = "rs_alloc-ffi"
+description = "mi_*-compatible C ABI over rs_alloc (cdylib + staticlib)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Not published for 0.1.0-alpha: the C ABI ships as a built cdylib/staticlib,
+# and publishing a crate whose whole purpose is a native artifact adds a
+# maintenance surface we are not ready to commit to. Revisit for 0.1.0.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+rs_alloc = { path = "../rs_alloc" }
+
+[features]
+debug_checks = ["rs_alloc/debug_checks"]
+secure = ["rs_alloc/secure"]
+
+[lints]
+workspace = true

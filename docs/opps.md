@@ -41,9 +41,9 @@ are to try.
 
 ### 1. `page_index` division on the refill path
 
-**Where:** [heap.rs:281](../crates/rusty_alloc/src/heap.rs#L281),
-[heap.rs:313](../crates/rusty_alloc/src/heap.rs#L313),
-[heap.rs:474](../crates/rusty_alloc/src/heap.rs#L474)
+**Where:** [heap.rs:281](../crates/rs_alloc/src/heap.rs#L281),
+[heap.rs:313](../crates/rs_alloc/src/heap.rs#L313),
+[heap.rs:474](../crates/rs_alloc/src/heap.rs#L474)
 
 `page_index(seg, page)` is `(page.addr() - base.addr()) / size_of::<Page>()` — a
 real hardware division by a **non-power-of-two**. All three call sites feed the
@@ -104,7 +104,7 @@ against mimalloc's 53,362. Full detail in `docs/plans/fast-trans.md`.
 
 ### 2. `stat_realloc` re-resolves the heap on every realloc
 
-**Where:** [alloc.rs:125-133](../crates/rusty_alloc/src/alloc.rs#L125-L133),
+**Where:** [alloc.rs:125-133](../crates/rs_alloc/src/alloc.rs#L125-L133),
 six callers.
 
 The plain `realloc` path calls `my_heap()` — a TLS load, a null check, and a
@@ -173,7 +173,7 @@ load is a net loss. Left as-is.
 
 ### 5. `zero_block` re-resolves `usable_size` for recycled blocks (calloc)
 
-**Where:** [alloc.rs:251](../crates/rusty_alloc/src/alloc.rs#L251)
+**Where:** [alloc.rs:251](../crates/rs_alloc/src/alloc.rs#L251)
 
 The non-zero path calls `usable_size(p)` — segment mask → page resolve →
 block_size load — to get a length the allocating page already knew. On the
@@ -207,8 +207,8 @@ growing the hot path's register pressure is the whole trick.
 
 
 
-**Where:** `free`'s `used` decrement, via [page.rs:page_push_local](../crates/rusty_alloc/src/page.rs#L625)
-and the retire branch in [alloc.rs:free_inline](../crates/rusty_alloc/src/alloc.rs#L598).
+**Where:** `free`'s `used` decrement, via [page.rs:page_push_local](../crates/rs_alloc/src/page.rs#L625)
+and the retire branch in [alloc.rs:free_inline](../crates/rs_alloc/src/alloc.rs#L598).
 
 The +0.47 Ir/op batch_lifo/batch_fifo gap — our one measured loss to mimalloc —
 was localized on 2026-08-20 with a per-function callgrind profile + a direct
@@ -247,7 +247,7 @@ is moot: the walk is not where the gap is.
 
 ### 7. `wait_no_remote_in_flight` 512-slot scan — LANDED
 
-**Where:** [segment.rs:183](../crates/rusty_alloc/src/segment.rs#L183)
+**Where:** [segment.rs:183](../crates/rs_alloc/src/segment.rs#L183)
 
 Was a fixed O(512) scan on every segment release, checking each slot's
 `xthread_free` for an in-flight remote free (`XFLAG_FREEING`). But slots at or
@@ -275,7 +275,7 @@ loom-modeled cross-thread protocol test plus `stress_mt` / `teardown_reclaim` /
 
 ### 9. `process_delayed` drains an empty list with a locked swap — LANDED
 
-**Where:** [heap.rs:727](../crates/rusty_alloc/src/heap.rs#L727)
+**Where:** [heap.rs:727](../crates/rs_alloc/src/heap.rs#L727)
 
 `process_delayed` is the heartbeat's first duty — it runs on **every slow-path
 allocation** (`malloc_generic`) to drain the heap's cross-thread delayed-free
@@ -301,7 +301,7 @@ Both an instruction win and a deterministic-latency win.
 **Sibling check (curiosity discipline) — one rejected.** After #9 landed, the
 other unconditional locked RMWs on warm paths were audited for the same
 load-guard. The `flags.fetch_or(HAS_ALIGNED)` on the aligned-alloc path
-([heap.rs:716](../crates/rusty_alloc/src/heap.rs#L716)) looked identical — a
+([heap.rs:716](../crates/rs_alloc/src/heap.rs#L716)) looked identical — a
 sticky bit re-set on every adjusted aligned alloc — but load-guarding it is an
 **Ir REGRESSION**: unlike #9's swap (whose early return skipped the drain
 loop's register setup, netting −1 Ir), `fetch_or` is a leaf op with nothing to
@@ -355,7 +355,7 @@ set number, not an instruction count, as its verdict.
 ## Vein census, 2026-10-07 (where the next ten deterministic wins are)
 
 **Why a new census.** `bench/opscan.sh` (16 ops, two-point callgrind) now has
-rusty_alloc AHEAD of mimalloc on every op it covers: small 52.25, med 56.50,
+rs_alloc AHEAD of mimalloc on every op it covers: small 52.25, med 56.50,
 big 92.00, opscan "huge" (2 MiB) 293.00, calloc 93.19, batch 53.20, realloc
 231.20, aligned 83.69, xthread 77.08 Ir/op. Four curiosity rounds mined those
 paths; the oracle is no longer a target source there. The veins are on paths
@@ -364,7 +364,7 @@ opscan does not drive. A side probe (`F:/ra-corpus-tmp/veins/veins.c` +
 because GCC elides an unused malloc/free pair, which first read a flat 30 Ir
 for every allocator) measured them:
 
-| op | rusty_alloc | mimalloc 2.4.5 | glibc |
+| op | rs_alloc | mimalloc 2.4.5 | glibc |
 |---|---:|---:|---:|
 | 64 MiB malloc + free (true huge) | **53,538** | 53,608 | 384 |
 | thread life (spawn, 32 small allocs, exit) | **63,977** | 101,460 | 15,920 |
@@ -526,7 +526,7 @@ valgrind itself: through `env`, valgrind traces `env` and not the exec), plus
 the four Rust `GlobalAlloc` workloads. Per function: self Ir, call count,
 self/call and caller->callee edges (`F:/ra-corpus-tmp/veins/cgcensus.py`,
 `census3.sh`). Build: `main` at 2.2.5. mimalloc 2.4.5 through the same
-parser: rusty_alloc is cheaper PER CALL at every comparable site (free 21.0 vs
+parser: rs_alloc is cheaper PER CALL at every comparable site (free 21.0 vs
 25.0, malloc 14.9 vs 15.9, the page carve 1.98 M vs 3.14 M total on perl, the
 lua realloc path 11.2 M vs 27.7 M, the Endless Sky cross-thread free
 5.5 M vs ~15.3 M). So these veins are absolute costs, not gaps to the
@@ -542,7 +542,7 @@ on this list except where a census line names a specific cost.
 |---|---|---|---|---|
 | 1 | **Carving builds a whole free list up front.** `page_extend` links every block of the extension before one is used | `grow_front` perl 1.98 M (8.0 % of allocator; 1.84 M in page.rs), ES 1.91 M, lua 1.20 M; the thread-start walk spends most of its 911 Ir/call in the same loop | most of the carve: ~1.8 M on perl, ~1.9 M on ES | a bump-pointer carve (allocate from the uncarved tail, link nothing until freed). A throwaway that only times the loop sizes it first |
 | 2 | **Endless Sky: 114 k LOCAL frees take the slow path.** `free_general` 175,393 calls, only 61,643 of them `remote_free` | ES `free_general` 4.37 M self (24.9/call, 7.6 % of allocator) | ~2.8 M if the common reason stays on the fast path | a per-reason counter: which `SLOW_FREE` bit (`IN_FULL` likely, or `SINGLE_BLOCK`) |
-| 3 | **Rust: `GlobalAlloc::alloc` is not inlined into `__rust_alloc`; `dealloc` is.** | maps: `__rust_alloc` 4.0 Ir/call self, then a call to `RustyAlloc::alloc` (18.5 self) on 16,026 calls; hashbrown calls it out of line too | ~4-5 Ir per Rust allocation, in every Rust consumer | `#[inline(always)]` on `GlobalAlloc::alloc` (or split body/symbol); whole-program Ir + `.text` on all four workloads |
+| 3 | **Rust: `GlobalAlloc::alloc` is not inlined into `__rust_alloc`; `dealloc` is.** | maps: `__rust_alloc` 4.0 Ir/call self, then a call to `RsAlloc::alloc` (18.5 self) on 16,026 calls; hashbrown calls it out of line too | ~4-5 Ir per Rust allocation, in every Rust consumer | `#[inline(always)]` on `GlobalAlloc::alloc` (or split body/symbol); whole-program Ir + `.text` on all four workloads |
 | 4 | **The generic slow path's 50-63 Ir of self cost per trip.** | ES 70,187 trips x 63.1 = 4.43 M (7.7 %): heap.rs 2.25 M, page.rs 0.80 M, **bins.rs 0.75 M (10.7/trip: the bin recomputed from the size)**; perl 574 k, lua 405 k | the bin recompute, ~0.75 M on ES; more after a line census | pass the bin the fast path already computed; per-line census of heap.rs |
 | 5 | **C++ `operator new`'s miss takes an extra hop.** new -> `malloc_or_slow` (12 Ir) -> `malloc_slow` (7) -> generic, where `malloc` goes straight to `malloc_slow` | ES `malloc_or_slow` 70,115 x 12.0 = 841 k (1.5 %) | ~0.8 M on ES; every C++ program under the override | route the miss straight to `malloc_slow`, with the null/throw test after |
 | 6 | **`realloc_live` self cost, re-measured.** "At its floor" was decided in 2026-08 against another shape | lua 60,051 calls x 55 = 3.30 M (14.3 % of lua's allocator): alloc.rs 29/call, page.rs 9, **segment.rs 5 (a segment re-resolve?)**, init.rs 2 (TLS heap) | the re-resolve plus whatever a line census finds | per-line census; check whether the segment and heap are already in hand from `realloc` |
@@ -791,8 +791,8 @@ above against LLVM 22 are worth one more run on 23 for the same reason.
 
 ## The `Allocator` route, 2026-11-12 (`docs/plans/rust1100-upgrades.md`, P2)
 
-Rust 1.100 made `core::alloc::Allocator` stable, and `rusty_alloc-api` now
-implements it for `RustyAlloc` and `Heap` (feature `allocator-api`). That is a
+Rust 1.100 made `core::alloc::Allocator` stable, and `rs_alloc-api` now
+implements it for `RsAlloc` and `Heap` (feature `allocator-api`). That is a
 third way into the allocator, beside the C exports and `GlobalAlloc`, and it
 had no instrument. It has one now: `bench/rust-globalalloc/src/alloc_work.rs`
 is one body of collection work (growth by doubling, exact shrinks, same-size
@@ -802,8 +802,8 @@ Callgrind, two-point, instructions per step, identical checksum:
 | route | Ir per step | against `Global` |
 |---|---:|---:|
 | `vec_global`: `std::alloc::Global` through `#[global_allocator]` | 2,533.37 | |
-| `vec_direct`: `Vec::new_in(RustyAlloc)`, no guard | 2,507.89 | -1.0 % |
-| `vec_direct`: `Vec::new_in(RustyAlloc)`, **as shipped** | 2,535.48 | +0.08 % |
+| `vec_direct`: `Vec::new_in(RsAlloc)`, no guard | 2,507.89 | -1.0 % |
+| `vec_direct`: `Vec::new_in(RsAlloc)`, **as shipped** | 2,535.48 | +0.08 % |
 | `vec_heap`: `Vec::new_in(&heap)`, no guard, first cut | 2,700.23 | +6.6 % |
 | `vec_heap`: `Vec::new_in(&heap)`, first cut | 2,706.95 | +6.9 % |
 | `vec_heap`: `Vec::new_in(&heap)`, **as shipped** (2026-11-13, below) | **2,524.31** | **-0.36 %** |
@@ -993,12 +993,12 @@ any count above zero on x86-64 Linux.
 
 **Opt-level matters, so a build script reads it.** Zero at `opt-level` 2 and
 3; `s` 2 sites (`chunk_release_ex`), `z` 5, 1 sixteen. There is no `cfg` for
-the level, so `build.rs` reads `OPT_LEVEL` and `rusty_alloc::NO_UNWIND_PROVEN`
+the level, so `build.rs` reads `OPT_LEVEL` and `rs_alloc::NO_UNWIND_PROVEN`
 requires 2 or 3, x86-64 Linux, no debug assertions, default features and no
 `ra_*` cfg. Verified: the probe built at 3 has no `AbortOnUnwind` symbol, at
 `s` it has one. Unseeable: a release profile with `overflow-checks` on.
 
-**The guard, off where proven:** `vec_direct` (`Vec::new_in(RustyAlloc)`)
+**The guard, off where proven:** `vec_direct` (`Vec::new_in(RsAlloc)`)
 50,408,014 -> 49,856,134 (**-27.6 Ir a step, -1.09 %**; the global handle on
 the same work is 50,365,808), `vec_heap` 50,257,789 -> 49,687,662 (**-28.5,
 -1.13 %**). Nothing else moved.

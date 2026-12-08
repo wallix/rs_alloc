@@ -9,7 +9,7 @@
 # what it is labelled, and NEITHER number may be used until that is resolved.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_opscan"
 gcc -O2 -o "$BIN" "$root/bench/opscan.c" || exit 1
@@ -19,7 +19,7 @@ n="${2:-200000}"
 
 echo "== per-object allocator cost for op '$op', N=$n (exactly N malloc + N free)"
 for arm in ra mi; do
-    pre=$RA; obj="rusty_alloc_override"
+    pre=$RA; obj="rs_alloc_override"
     if [ "$arm" = mi ]; then pre=$MI; obj="libmimalloc"; fi
     out=$(mktemp)
     LD_PRELOAD="$pre" valgrind --tool=callgrind --callgrind-out-file="$out" \

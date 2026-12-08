@@ -31,11 +31,11 @@ apart.
 
 | | |
 |---|---|
-| Process | `desktop.exe` (MATA desktop, debug build), global allocator `rusty_alloc` 1.1.6 through `mata-alloc` |
+| Process | `desktop.exe` (MATA desktop, debug build), global allocator `rs_alloc` 1.1.6 through `mata-alloc` |
 | Configuration | `secure` feature on; `mata_alloc::configure(Profile::LongLived)` sets `purge_delay = 0`; `purge_decommits` left at its default, 1 |
 | When | 2026-10-04 14:16:21 local, about seven minutes after launch |
 | Exception | `0xC0000005`, access violation **writing** `0x0000017ab8310d80` |
-| Faulting code | `desktop.exe+0x412f3` = `rusty_alloc::page::block_set_next` (`page.rs:309`) |
+| Faulting code | `desktop.exe+0x412f3` = `rs_alloc::page::block_set_next` (`page.rs:309`) |
 | System memory when the dump was written | commit charge 125.8 GB, limit 127.7 GB, peak 128.4 GB; 1.7 GB of 31.7 GB physical memory available |
 | Process memory when the dump was written | 2.61 GB committed (pagefile usage), 0.13 GB working set |
 
@@ -43,13 +43,13 @@ The call path, innermost first. It is an ordinary small allocation, a `String`
 being built by `serde_json`:
 
 ```
-rusty_alloc::page::block_set_next          page.rs:309
-rusty_alloc::page::page_extend             page.rs:1113
-rusty_alloc::heap::Heap::malloc_generic_walk
-rusty_alloc::heap::Heap::malloc_generic    heap.rs:457
-rusty_alloc::alloc::malloc_slow            alloc.rs:322
-rusty_alloc::alloc::malloc                 alloc.rs:222
-rusty_alloc_api::...::alloc                rusty_alloc-api lib.rs:146
+rs_alloc::page::block_set_next          page.rs:309
+rs_alloc::page::page_extend             page.rs:1113
+rs_alloc::heap::Heap::malloc_generic_walk
+rs_alloc::heap::Heap::malloc_generic    heap.rs:457
+rs_alloc::alloc::malloc_slow            alloc.rs:322
+rs_alloc::alloc::malloc                 alloc.rs:222
+rs_alloc_api::...::alloc                rs_alloc-api lib.rs:146
 alloc::str::to_owned  <-  serde_json parse_str  <-  SyncEntry::deserialize
 ```
 

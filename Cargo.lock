@@ -268,13 +268,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "rustversion"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "rusty_alloc"
+name = "rs_alloc"
 version = "2.7.0"
 dependencies = [
  "libc",
@@ -285,42 +279,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "rusty_alloc-api"
+name = "rs_alloc-api"
 version = "2.7.0"
 dependencies = [
- "rusty_alloc",
+ "rs_alloc",
 ]
 
 [[package]]
-name = "rusty_alloc-bench"
+name = "rs_alloc-bench"
 version = "2.7.0"
 dependencies = [
  "libloading",
- "rusty_alloc",
- "rusty_alloc-api",
+ "rs_alloc",
+ "rs_alloc-api",
 ]
 
 [[package]]
-name = "rusty_alloc-ffi"
+name = "rs_alloc-ffi"
 version = "2.7.0"
 dependencies = [
- "rusty_alloc",
+ "rs_alloc",
 ]
 
 [[package]]
-name = "rusty_alloc-override"
+name = "rs_alloc-override"
 version = "2.7.0"
 dependencies = [
- "rusty_alloc",
- "rusty_alloc-ffi",
+ "rs_alloc",
+ "rs_alloc-ffi",
 ]
 
 [[package]]
-name = "rusty_alloc-wasm"
+name = "rs_alloc-wasm"
 version = "2.7.0"
 dependencies = [
- "rusty_alloc",
+ "rs_alloc",
 ]
+
+[[package]]
+name = "rustversion"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scoped-tls"

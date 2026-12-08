@@ -2,7 +2,7 @@
 //! a blocking pool's shape. Prices per-thread heap setup and teardown, which
 //! no other workload here reaches. Argument: step count (threads = n / 100).
 #[global_allocator]
-static A: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static A: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 fn main() {
     let n: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(20000);

@@ -18,7 +18,7 @@ The server loads two models of about 1 GB each, built from safetensors through c
 
 The ragconverter side of the fix is to keep only one model resident at a time and drop the other
 before loading it. That fix did not bring the peak down by the size of a model: freed model
-memory stayed resident under rusty_alloc. With the system allocator it went back to the OS.
+memory stayed resident under rs_alloc. With the system allocator it went back to the OS.
 
 ## 2. Measurement
 
@@ -29,9 +29,9 @@ every 200 ms. It is a release build with `opt-level=3` and the same inputs every
 | Allocator / option | Peak working set | Runs |
 |---|---:|---|
 | system allocator (no `#[global_allocator]`) | **2,722 MB** | 1 |
-| rusty_alloc 2.2.3, default (`purge_delay = -1`) | **3,802 / 3,832 / 3,881 MB** | 3, interleaved with the next row |
-| rusty_alloc 2.2.3, `RUSTY_ALLOC_PURGE_DELAY=0` | **2,868 / 2,885 / 2,887 MB** | 3, interleaved |
-| `RUSTY_ALLOC_PURGE_DECOMMITS=1` (purge still off) | 3,472 MB | 1 |
+| rs_alloc 2.2.3, default (`purge_delay = -1`) | **3,802 / 3,832 / 3,881 MB** | 3, interleaved with the next row |
+| rs_alloc 2.2.3, `RS_ALLOC_PURGE_DELAY=0` | **2,868 / 2,885 / 2,887 MB** | 3, interleaved |
+| `RS_ALLOC_PURGE_DECOMMITS=1` (purge still off) | 3,472 MB | 1 |
 | `PURGE_DELAY` = 10 / 250 / 1000 | 2,797 – 2,900 MB | 2 each |
 
 - **Retention:** about **0.95 GB**, roughly one dropped model, against the same allocator with
@@ -73,7 +73,7 @@ The consumer cannot easily opt in either:
    - Worth checking against `oracle/mimalloc`, which this was not compared with, to see what
      it does with a freed huge segment.
 2. **A global purge-now call a `#[global_allocator]` consumer can make**, e.g.
-   `rusty_alloc_api::purge()`: collect every heap, including abandoned ones, and purge free
+   `rs_alloc_api::purge()`: collect every heap, including abandoned ones, and purge free
    spans now. A consumer knows exactly when it has dropped a gigabyte. Calling it then costs
    nothing on the hot path, unlike `purge_delay = 0` (see the timing note in §2). The
    ragconverter-alloc seam is already waiting for this.
@@ -101,13 +101,13 @@ CARMENTA_WEIGHTS=<ocr-assets> FFAI_MODELS=<models> HEAVY_JOBS=1 \
   target/release/deps/ragconverter_server-*.exe --ignored --exact routes::tests::concurrent_heavy_pair
 ```
 
-- **Allocator arms:** set `RUSTY_ALLOC_PURGE_DELAY` for the option arms. Comment out
+- **Allocator arms:** set `RS_ALLOC_PURGE_DELAY` for the option arms. Comment out
   `#[global_allocator]` in `crates/ragconverter-server/src/main.rs` for the system-allocator arm.
 - **Measuring on Linux:** read `VmHWM` from `/proc/<pid>/status` at exit, instead of sampling.
 
 ## 6. What ragconverter does meanwhile
 
-- **Purge on in production:** sets `RUSTY_ALLOC_PURGE_DELAY=0` on the Fly machine, following
+- **Purge on in production:** sets `RS_ALLOC_PURGE_DELAY=0` on the Fly machine, following
   the LEDGER's own recommendation for long-lived services. The M8 crash is Windows-first (Linux
   `MADV_DONTNEED` does not fault on touch), and Fly is Linux.
 - **One model at a time:** keeps one big model resident and runs heavy jobs one at a time.
@@ -125,7 +125,7 @@ tensor-size mix (one 152 MiB embedding, 2.4-9.4 MB matrices, 3-12 KB vectors),
 it; read the process's peak working set. Windows 11, release build. Four
 shapes of who loads and who drops:
 
-| shape | system | mimalloc 2.3 | rusty_alloc 2.2.3 default | 2.2.3, `PURGE_DELAY=0` | fixed tree, default | fixed tree, `PURGE_DELAY=0` |
+| shape | system | mimalloc 2.3 | rs_alloc 2.2.3 default | 2.2.3, `PURGE_DELAY=0` | fixed tree, default | fixed tree, `PURGE_DELAY=0` |
 |---|---:|---:|---:|---:|---:|---:|
 | one thread loads, drops, reloads | 1.00 | 1.01 | 1.01 | 1.01 | 1.01 | 1.01 |
 | T1 loads and exits, T2 drops, T3 reloads | 1.00 | 1.04 | **1.62** | **1.62** | 1.01 | 1.01 |
@@ -179,7 +179,7 @@ Memory still resident at exit with purging on: 2.2.3 **159 MB**, fixed tree
    `tests/huge_purge.rs`; with the purge disabled it fails ("returned only 0
    bytes").
 
-Verified on Windows: the whole `rusty_alloc` suite with and without `secure`,
+Verified on Windows: the whole `rs_alloc` suite with and without `secure`,
 clippy `-D warnings` (`secure`), fmt, `cargo check --target
 wasm32-unknown-unknown`, unsafe census unchanged (973).
 
@@ -196,14 +196,14 @@ wasm32-unknown-unknown`, unsafe census unchanged (973).
   exits, T2 drops" case ends with B's 915 MB resident until the next
   allocation adopts it.
 - **Ask 3 (options from code):** already possible, undiscoverably:
-  `rusty_alloc::options::set(15, 0)` sets `purge_delay` at run time, and
+  `rs_alloc::options::set(15, 0)` sets `purge_delay` at run time, and
   `span_free` reads it on every free, so it takes effect at once. Neither the
-  `rusty_alloc-api` seam nor a named constant exposes it.
+  `rs_alloc-api` seam nor a named constant exposes it.
 - **Ask 4:** explained by mechanism 3 above; the DELAYED-huge-page candidate
   was not needed.
 - **Ask 5 (the 25 % cost of `purge_delay = 0`):** not re-measured.
 
-**For ragconverter, today:** keep `RUSTY_ALLOC_PURGE_DELAY=0` (or 10). On
+**For ragconverter, today:** keep `RS_ALLOC_PURGE_DELAY=0` (or 10). On
 2.2.3 it still loses ~150 MB per freed embedding-sized tensor and up to ~0.6
 of a model when a loader thread exits before the model is dropped; both are
 gone in the fixed tree.

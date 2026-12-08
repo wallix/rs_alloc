@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 root = sys.argv[1]
-SEG, PAGE, HEAP, ALLOC = (root + "/crates/rusty_alloc/src/" + f for f in ("segment.rs", "page.rs", "heap.rs", "alloc.rs"))
+SEG, PAGE, HEAP, ALLOC = (root + "/crates/rs_alloc/src/" + f for f in ("segment.rs", "page.rs", "heap.rs", "alloc.rs"))
 LIB = ["--lib", "commit_footprint_tests"]
 HEAPS = ["--test", "heaps"]
 M = [
@@ -104,7 +104,7 @@ for name, path, old, new, args in M:
     assert src.count(old) == 1, (name, src.count(old))
     open(path, "w", newline="", encoding="utf-8").write(src.replace(old, new))
     try:
-        r = subprocess.run(["cargo", "test", "-q", "-p", "rusty_alloc", *args], cwd=root, capture_output=True, text=True)
+        r = subprocess.run(["cargo", "test", "-q", "-p", "rs_alloc", *args], cwd=root, capture_output=True, text=True)
     finally:
         open(path, "w", newline="", encoding="utf-8").write(src)
     out = r.stdout + r.stderr

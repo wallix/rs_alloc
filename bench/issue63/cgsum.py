@@ -7,7 +7,7 @@ def load(path):
         m = re.match(r"\s*([\d,]+) \(\s*[\d.]+%\)\s+(\S+?):(.+?)(?: \[.*)?$", l)
         if not m: continue
         ir = int(m[1].replace(",", "")); f, fn = m[2], m[3]
-        if "rusty_alloc" not in l and "librusty" not in l: continue
+        if "rs_alloc" not in l and "librusty" not in l: continue
         by[fn] += ir; total += ir
     calls = collections.Counter(); names = {}; cur = None
     for l in open(path, errors="replace"):

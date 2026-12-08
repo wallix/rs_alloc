@@ -8,7 +8,7 @@ use std::alloc::{alloc, dealloc, Layout};
 
 #[cfg(feature = "ra")]
 #[global_allocator]
-static A: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static A: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 static mut SCRATCH: [u8; 4096] = [0; 4096];
 
@@ -116,7 +116,7 @@ pub extern "C" fn bench(kind: u32, iters: u32) -> u32 {
 #[cfg(feature = "ra")]
 #[no_mangle]
 pub extern "C" fn generic_trips() -> u32 {
-    rusty_alloc::alloc::stats().generic as u32
+    rs_alloc::alloc::stats().generic as u32
 }
 
 /// Page carves, so "why does this size re-enter the slow path" can be answered
@@ -124,12 +124,12 @@ pub extern "C" fn generic_trips() -> u32 {
 #[cfg(feature = "ra")]
 #[no_mangle]
 pub extern "C" fn extends() -> u32 {
-    rusty_alloc::alloc::stats().extends as u32
+    rs_alloc::alloc::stats().extends as u32
 }
 #[cfg(feature = "ra")]
 #[no_mangle]
 pub extern "C" fn pages_fresh() -> u32 {
-    rusty_alloc::alloc::stats().pages_fresh as u32
+    rs_alloc::alloc::stats().pages_fresh as u32
 }
 #[cfg(not(feature = "ra"))]
 #[no_mangle]

@@ -289,7 +289,7 @@ failed its own no-padding assertion at the default geometry.
 ### 7.6 What the consumer changes
 
 Two lines in the Janus seam, and the workaround goes away with its padding:
-drop the seam's own `Region` for `pub use rusty_alloc::prim::fixed::Region;`,
+drop the seam's own `Region` for `pub use rs_alloc::prim::fixed::Region;`,
 and declare `Region<{ good_region_size(220 * 1024) }>` — 196,608 now, three
 whole segments, `size_of` exactly that. `give` returns the usable byte count
 where the seam's returned `()`; the seam's `Error` mapping gains

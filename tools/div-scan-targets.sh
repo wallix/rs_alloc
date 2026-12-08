@@ -22,18 +22,18 @@ scan() {
   # intermediate artifacts from `release/deps/` to
   # `release/build/<pkg>/<hash>/out/`, and says the layout is not a stable
   # interface. A name search holds under both.
-  find "$CARGO_TARGET_DIR/$target/release" -name 'rusty_alloc-*.s' -delete 2>/dev/null
+  find "$CARGO_TARGET_DIR/$target/release" -name 'rs_alloc-*.s' -delete 2>/dev/null
   # Cargo skips codegen for a crate it considers fresh, which yields NO .s at
   # all — so force it. Without this the scan reports "no asm" rather than a
   # count, which is at least loud, but it has to actually run.
-  touch crates/rusty_alloc/src/lib.rs
+  touch crates/rs_alloc/src/lib.rs
   local out
-  out=$(cargo rustc --release -p rusty_alloc --target "$target" -- --emit=asm 2>&1)
+  out=$(cargo rustc --release -p rs_alloc --target "$target" -- --emit=asm 2>&1)
   if echo "$out" | grep -qE '^error'; then
     echo "  BUILD FAILED:"; echo "$out" | grep -E '^error' -A3 | head -6; echo; fail=1; return
   fi
   local f
-  f=$(find "$CARGO_TARGET_DIR/$target/release" -name 'rusty_alloc-*.s' 2>/dev/null | head -1)
+  f=$(find "$CARGO_TARGET_DIR/$target/release" -name 'rs_alloc-*.s' 2>/dev/null | head -1)
   [ -z "$f" ] && { echo "  no .s emitted"; echo; fail=1; return; }
   echo "  asm lines: $(wc -l < "$f")"
   local n

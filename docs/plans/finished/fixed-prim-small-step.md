@@ -9,7 +9,7 @@ correction is the finding. Originally: measured, nothing implemented · **Date:*
 `rdtsc`, pinned to one core at High priority
 
 Filed by the Kairos project (FreeRTOS remade in Rust), which uses
-`rusty_alloc` behind its `heap_3` seam. Everything here is reproducible from
+`rs_alloc` behind its `heap_3` seam. Everything here is reproducible from
 two cells and one standalone binary, all listed in §6.
 
 This is a **map, not a claim**. It answers one question — *why does one
@@ -33,7 +33,7 @@ cycles/op against the device's 314**. So it is not a generic geometry effect,
 and it is not the `direct[]` table (whose top is 1,024 on 64-bit and shows no
 step either) — it is specific to the configuration a firmware actually uses,
 which points at **`prim::fixed`**. It costs something concrete: measured
-against FreeRTOS's `heap_4` on the same part, `rusty_alloc` is **2.4× faster
+against FreeRTOS's `heap_4` on the same part, `rs_alloc` is **2.4× faster
 at 16 bytes and 1.27× slower at 256–512** — and 256–512 is *the only range it
 loses*, so closing this step would turn the one loss into a win.
 
@@ -198,7 +198,7 @@ harness, both allocators given the same 64 KiB, both called directly at the
 same 8-byte alignment, with `vTaskSuspendAll` stubbed to a no-op so the C arm
 pays no lock the `ra_single_threaded` Rust arm does not:
 
-| request | rusty_alloc | heap_4 | |
+| request | rs_alloc | heap_4 | |
 |---|---:|---:|---|
 | 16 B | 99 | 236 | **2.38× faster** |
 | 32 B | 109 | 236 | **2.17× faster** |
@@ -214,7 +214,7 @@ floor is **zero cycles** and every difference above it counts. (These are the
 cycles** at every size, which is the harness difference — `Vec` versus a raw
 call — with the plateau structure identical.)
 
-**The only range `rusty_alloc` loses is the expensive route.** Put 256–512 on
+**The only range `rs_alloc` loses is the expensive route.** Put 256–512 on
 the 255-cycle path and the loss becomes a win.
 
 **And for completeness, because a flat `heap_4` number is its best case and
@@ -222,9 +222,9 @@ should not be quoted alone:** that 236 is flat because the workload keeps one
 block live, so heap_4's free list is one entry and first-fit answers in one
 step. At 512-byte requests against a free list of 16-byte holes it degrades
 **linearly at ~27 cycles per entry walked** — 235 → 466 → 1,114 → 3,706 at 0,
-8, 32 and 128 holes — while `rusty_alloc` stays flat at 297. Different floor
+8, 32 and 128 holes — while `rs_alloc` stays flat at 297. Different floor
 functions; the crossover is about two holes. On a heap that fragments, which
-is every long-running RTOS heap, `rusty_alloc` wins by 12.5× at 128 holes.
+is every long-running RTOS heap, `rs_alloc` wins by 12.5× at 128 holes.
 **That is the headline, and this document is about the one place it does
 not.**
 
@@ -450,7 +450,7 @@ operation and is untouched by this fix.
 
 What this does NOT settle is §7's `heap_4` row. That is a different harness
 (direct calls, 64 KiB, one live block) and a different question; whether
-256-512 stops being the only range `rusty_alloc` loses is still the consumer's
+256-512 stops being the only range `rs_alloc` loses is still the consumer's
 run to make.
 
 ### What this does and does not settle for the report
@@ -460,7 +460,7 @@ host-versus-device gap, because the device was paying `malloc_generic` on 100 %
 of allocations where it should pay it on one in eight. **It is not measured on
 silicon** — that rig is Kairos's, and §7's `heap_4` A/B at 256–512 is the row
 to re-run. The prediction to falsify: the 256–512 range stops being the only
-one `rusty_alloc` loses.
+one `rs_alloc` loses.
 
 What it does NOT explain is why the bin route enters `malloc_generic` on every
 op even now (`generic` still 1.0000/op at 1025 and 2048, unchanged by this

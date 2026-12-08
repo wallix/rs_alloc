@@ -8,7 +8,7 @@ took **10.7 %** off the gzipped wasm bundle. The stack identity and the
 crossover are in the README. Two residues the plan could not name are now
 named (section 7.5).
 
-Originally: a byte-exact decomposition of what `rusty_alloc 2.0.1` adds to an
+Originally: a byte-exact decomposition of what `rs_alloc 2.0.1` adds to an
 `esp-hal` firmware compared with `esp-alloc` 0.11, and a ranked lever list.
 Measured, not projected, on the linked artifacts.
 
@@ -35,7 +35,7 @@ the only variable.
 
 ## 1. The decomposition
 
-| section | `esp-alloc` | `rusty_alloc` | delta |
+| section | `esp-alloc` | `rs_alloc` | delta |
 |---|---:|---:|---:|
 | `.text` | 50,337 | 62,417 | **+12,080** |
 | `.rodata` | 7,724 | 10,124 | **+2,400** |
@@ -58,7 +58,7 @@ byte.** The linker script hands the stack whatever RAM is left, so every byte
 of static growth comes straight out of stack headroom.
 
 That is not a size number, it is a **hazard**: a firmware sitting near its
-stack limit does not get a bigger binary when it adopts rusty_alloc, it gets a
+stack limit does not get a bigger binary when it adopts rs_alloc, it gets a
 stack overflow, and nothing in the build says so. Worth a line in the README
 beside the 68 KiB figure.
 
@@ -66,7 +66,7 @@ beside the 68 KiB figure.
 
 | | bytes | symbols |
 |---|---:|---:|
-| `rusty_alloc::*` in the rusty arm | 16,256 | 57 |
+| `rs_alloc::*` in the rusty arm | 16,256 | 57 |
 | `esp_alloc::*` in the esp arm | 1,043 | 6 |
 | **net, attributable** | **+15,213** | |
 | measured flash delta | +16,584 | |
@@ -117,7 +117,7 @@ heap needs is not established here, and no number is offered — a plausible
 projection in a ranked list gets quoted later as a measurement (§7).
 
 What would settle it: build the arm with the function's per-thread paths
-`cfg`-ed out and diff `.text`. That is a rusty_alloc-side experiment, not a
+`cfg`-ed out and diff `.text`. That is a rs_alloc-side experiment, not a
 consumer-side one.
 
 ### Lever 3 — guarded sampling and its generator, with `secure` off
@@ -159,7 +159,7 @@ The two floors are different functions, not one tuned differently:
 
 ```
 esp-alloc:    1,043 bytes  = a free-list walk, a header, a coalesce
-rusty_alloc: 16,256 bytes  = segments + arenas + bins + a segment map
+rs_alloc: 16,256 bytes  = segments + arenas + bins + a segment map
                              + an RNG + delayed frees + adopt/abandon
 ```
 
@@ -250,7 +250,7 @@ one source, two arms, `opt-level=3 lto=fat codegen-units=1 panic=abort`,
 `--cfg ra_single_threaded --cfg ra_small_profile`, sizes from
 `xtensa-esp32s3-elf-size -A` and `nm -S --size-sort` on the linked ELF. One
 difference: the firmware was copied to a scratch directory with a
-`[patch.crates-io]` pointing both `rusty_alloc` crates at the working tree, so
+`[patch.crates-io]` pointing both `rs_alloc` crates at the working tree, so
 the two arms of every A/B differ only in this branch's edits and not in
 crates.io-versus-path. The baseline rebuilt from that rig reproduced §1 to the
 byte on `.text`, `.data`, `.bss`, `.stack` and the 16,256/57 attribution;
@@ -345,7 +345,7 @@ compare-and-swap and its table entry were paid once for nothing.
 
 ### 7.3 What it costs now, arm to arm
 
-| section | `esp-alloc` | `rusty_alloc` | delta | was (§1) |
+| section | `esp-alloc` | `rs_alloc` | delta | was (§1) |
 |---|---:|---:|---:|---:|
 | `.text` | 50,337 | 54,221 | **+3,884** | +12,080 |
 | `.rodata` | 7,724 | 9,604 | **+1,880** | +2,400 |
@@ -388,10 +388,10 @@ baseline is banked in the same commit, as the script asks.
 ### 7.5 Two residues, now named
 
 **The `.rodata` gap between this rig and §1 is source paths.** Seven
-`rusty_alloc` files (`arena.rs`, `heap.rs`, `lib.rs`, `os.rs`, `prim/fixed.rs`,
+`rs_alloc` files (`arena.rs`, `heap.rs`, `lib.rs`, `os.rs`, `prim/fixed.rs`,
 `random.rs`, `segment.rs`) each contribute a panic-location path string. From
 a path checkout those are ~52 bytes each; from
-`~/.cargo/registry/src/index.crates.io-…/rusty_alloc-2.0.1/…` they are ~97,
+`~/.cargo/registry/src/index.crates.io-…/rs_alloc-2.0.1/…` they are ~97,
 and 7 × 45 ≈ 312. It is small here and it is not ours alone — the same ELF
 carries nineteen ~100-byte `esp-hal`/`esp32s3`/`xtensa-lx-rt` paths — but a
 firmware that wants them gone gets all of them with one line in its
@@ -403,7 +403,7 @@ not see.** `__ra_empty_heap_box` — the `EMPTY_HEAP_BOX` sentinel, a whole
 `HeapBox` whose `pages` table carries every bin's block size and whose `direct`
 table points at `EMPTY_PAGE` so the fast path can read through it before any
 heap exists — is **1,752 bytes of `.data`**: paid once in flash for the image
-and again in RAM for the copy the loader makes. Its name has no `rusty_alloc`
+and again in RAM for the copy the loader makes. Its name has no `rs_alloc`
 in it, so the §1 substring census attributed it to nobody. The rest of the
 `.data` delta is `options::VALUES` (304) and `EMPTY_PAGE` (56), and the `.bss`
 delta is the segment map's two 256-byte range tables, the two 128-byte extent
@@ -425,7 +425,7 @@ and it is recorded here rather than done.
 - `cargo fmt --check`; clippy `-D warnings` on the host (default and small
   profile, all targets) and on `riscv32imac-unknown-none-elf` `no_std` at both
   geometries; the full host suite on the default, `secure` and small-profile
-  arms; `rusty_alloc-api` `no_std`; the wasm ratchet.
+  arms; `rs_alloc-api` `no_std`; the wasm ratchet.
 - `tools/gate-selftest.sh` gained a sixth mutation: flip `ONE_THREAD` to
   `true` on the host and require the subproc test in `heaps.rs` — which exits
   a thread holding a live block — to go red. It does, through the

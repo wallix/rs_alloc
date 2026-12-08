@@ -324,7 +324,7 @@ either a churn loop over one size class or a memory-behaviour test.
 **Work parity is exact, not argued:** both arms performed **50,130,729**
 allocations.
 
-|                                                                                                   |    rusty_alloc |       mimalloc |     ratio |
+|                                                                                                   |    rs_alloc |       mimalloc |     ratio |
 | ------------------------------------------------------------------------------------------------- | -------------: | -------------: | --------: |
 | program instructions                                                                              | 19,392,469,781 | 12,992,314,160 | **1.493** |
 | allocator instructions                                                                            |  8,826,948,375 |  2,326,560,430 | **3.794** |
@@ -344,7 +344,7 @@ instrument set enters this regime.
 **It is not a cache problem either — the obvious hypothesis, refuted.**
 Cachegrind on the same run:
 
-|                                                                                                                     | rusty_alloc |    mimalloc |
+|                                                                                                                     | rs_alloc |    mimalloc |
 | ------------------------------------------------------------------------------------------------------------------- | ----------: | ----------: |
 | D1 misses                                                                                                           |  91,807,291 | 126,049,455 |
 | D1 miss rate                                                                                                        |        1.7% |        4.6% |
@@ -362,7 +362,7 @@ corpus's per-op scan cannot reach it (see §5.1.2).
 #### 5.1.1 The mechanism, line by line
 
 The line-level profile inside `Heap::malloc_generic`
-([heap.rs:296-370](../../crates/rusty_alloc/src/heap.rs#L296-L370)), per
+([heap.rs:296-370](../../crates/rs_alloc/src/heap.rs#L296-L370)), per
 35,035,882 calls:
 
 | line                                                                                 |     executions | reading                                 |
@@ -378,7 +378,7 @@ because they are the same event seen from both ends. **The allocator is
 thrashing a page across the full/not-full boundary nineteen million times.**
 
 The cycle, and it is one function:
-[`Heap::free_local_at`](../../crates/rusty_alloc/src/heap.rs#L1094-L1104) —
+[`Heap::free_local_at`](../../crates/rs_alloc/src/heap.rs#L1094-L1104) —
 
 ```rust
 if (*pg).flags.load(Ordering::Relaxed) & pflags::IN_FULL != 0 {
@@ -433,7 +433,7 @@ rows are `mleak 5` (5,000 threads), which is what `sweep-all.sh` runs. They are
 different runs of the same shape and are labelled as such rather than mixed
 into one column.
 
-|                                                                                                          | rusty_alloc |   mimalloc |     ratio |
+|                                                                                                          | rs_alloc |   mimalloc |     ratio |
 | -------------------------------------------------------------------------------------------------------- | ----------: | ---------: | --------: |
 | program instructions (`mleak 2`)                                                                         | 125,631,382 | 44,733,626 | **2.809** |
 | allocator instructions (`mleak 2`)                                                                       | 116,924,914 | 20,796,211 | **5.622** |
@@ -526,16 +526,16 @@ On this box `/sys/kernel/mm/transparent_hugepage/enabled` is **`[madvise]`** —
 a mapping gets 2 MiB pages only if the allocator asks with
 `madvise(MADV_HUGEPAGE)`. mimalloc asks (`mi_option_allow_thp`, default **on**,
 `oracle/mimalloc/src/prim/unix/prim.c:398-406`). **We never call `madvise` with
-`MADV_HUGEPAGE` anywhere** — `crates/rusty_alloc/src/prim/unix.rs` uses it only
+`MADV_HUGEPAGE` anywhere** — `crates/rs_alloc/src/prim/unix.rs` uses it only
 for `MADV_DONTNEED` / `MADV_FREE`.
 
 Sampled from `/proc/<pid>/smaps_rollup` mid-run:
 
 | workload   | arm                                                                                  |       Rss | Anonymous |   **AnonHugePages** |
 | ---------- | ------------------------------------------------------------------------------------ | --------: | --------: | ------------------: |
-| alloc-test | rusty_alloc                                                                          | 12,984 kB |  8,872 kB |            **0 kB** |
+| alloc-test | rs_alloc                                                                          | 12,984 kB |  8,872 kB |            **0 kB** |
 | alloc-test | mimalloc                                                                             | 16,496 kB | 12,636 kB | **12,288 kB (97%)** |
-| larson     | rusty_alloc                                                                          | 64,576 kB | 60,312 kB |            **0 kB** |
+| larson     | rs_alloc                                                                          | 64,576 kB | 60,312 kB |            **0 kB** |
 | larson     | mimalloc                                                                             | 76,912 kB | 72,840 kB |       **28,672 kB** |
 
 This is also why our minor-fault counts run 2–150× mimalloc's across the corpus
@@ -564,14 +564,14 @@ the answer to §5.1.
 ## 6. Found on the way, and not a performance issue: `linkcheck` does not compile
 
 ```
-$ cargo check -p rusty_alloc --features linkcheck
+$ cargo check -p rs_alloc --features linkcheck
 error[E0061]: this function takes 2 arguments but 3 arguments were supplied
-   --> crates/rusty_alloc/src/page.rs:249:37
+   --> crates/rs_alloc/src/page.rs:249:37
 ```
 
-[page.rs:249](../../crates/rusty_alloc/src/page.rs#L249) calls
+[page.rs:249](../../crates/rs_alloc/src/page.rs#L249) calls
 `link_is_plausible(n.addr(), b.addr(), extent)`; the function at
-[page.rs:221](../../crates/rusty_alloc/src/page.rs#L221) takes two arguments.
+[page.rs:221](../../crates/rs_alloc/src/page.rs#L221) takes two arguments.
 The arm was introduced in `69f894a` and has never built.
 
 **Why CI is green anyway, which is the transferable part.** CI runs
@@ -615,7 +615,7 @@ with `L` around 2^18 and sizes 8–1024 to mirror `alloc-test`. Expect it to rea
   on `alloc-test` (≈33% of that program's total instructions); the **1.374×**
   wall gap
 - **Where** —
-  [`Heap::free_local_at`](../../crates/rusty_alloc/src/heap.rs#L1094-L1104)
+  [`Heap::free_local_at`](../../crates/rs_alloc/src/heap.rs#L1094-L1104)
 - **Change** — on un-park, enqueue the page at the **back** of its bin queue
   (mimalloc's `enqueue_at_end = true`) instead of `queue_push_front`, and drop
   the `update_direct(bin)` that repoints the malloc fast path at it
@@ -632,8 +632,8 @@ integrating:
 
 ```sh
 git worktree add --detach ~/w1 HEAD     # edit free_local_at there, never in the tree
-CARGO_TARGET_DIR=~/t_w1 cargo build --release -p rusty_alloc-override
-LD_PRELOAD=~/t_w1/release/librusty_alloc_override.so \
+CARGO_TARGET_DIR=~/t_w1 cargo build --release -p rs_alloc-override
+LD_PRELOAD=~/t_w1/release/librs_alloc_override.so \
   valgrind --tool=callgrind --cache-sim=no --branch-sim=no \
   corpus/mimalloc-bench/out/bench/alloc-test 1
 # target: allocator Ir 8.83 G -> ~2.3 G, generic entries 35.0 M -> ~0.6 M
@@ -655,10 +655,10 @@ Miri; `stress_mt` 30/30.
 - **Prize (original)** — up to **+6.00 aligned, +5.66 realloc, +1.99 small,
   +1.87 med, +0.98 batch_lifo** Ir/op
 - **Where** — the four reads of the atomic flags byte:
-  [alloc.rs:26](../../crates/rusty_alloc/src/alloc.rs#L26),
-  [alloc.rs:557](../../crates/rusty_alloc/src/alloc.rs#L557),
-  [alloc.rs:676](../../crates/rusty_alloc/src/alloc.rs#L676),
-  [heap.rs:1095](../../crates/rusty_alloc/src/heap.rs#L1095)
+  [alloc.rs:26](../../crates/rs_alloc/src/alloc.rs#L26),
+  [alloc.rs:557](../../crates/rs_alloc/src/alloc.rs#L557),
+  [alloc.rs:676](../../crates/rs_alloc/src/alloc.rs#L676),
+  [heap.rs:1095](../../crates/rs_alloc/src/heap.rs#L1095)
 - **Change** — read the byte **once** per operation and thread the value
   through, instead of re-loading it at each decision point. The `+6.00` on
   `aligned` is the shape of a path that loads it several times.
@@ -676,7 +676,7 @@ kind reverts the change.
   1.069), **0% on alloc-test** — priced in §5.4, do not oversell it. Also
   2–150× fewer minor faults, which is a real operational property in its own
   right.
-- **Where** — `crates/rusty_alloc/src/prim/unix.rs`, after commit
+- **Where** — `crates/rs_alloc/src/prim/unix.rs`, after commit
 - **Change** — `madvise(ptr, len, MADV_HUGEPAGE)` on segment/arena reservations
   of ≥2 MiB, behind an option mirroring upstream's `mi_option_allow_thp`
   (default on, off for Android as upstream does). Verify with `AnonHugePages`
@@ -867,7 +867,7 @@ is a worse failure mode than the two instructions are worth.
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — all suites pass, including
   `stress_mt`, `teardown_reclaim`, `abandon_rss`, `corruption`, `double_free`
-- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rusty_alloc
+- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rs_alloc
 - `bench/opscan.sh` ops, against the pre-campaign HEAD numbers:
 
 | op                                                                     | before |      after |                                            delta |
@@ -1028,7 +1028,7 @@ stays. Measuring it is what turned "should we?" into "no, and here is why".
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — **32/32 suites pass**, including the
   new `debug_assert` in `retire_emptied` asserting the invariant #16 relies on
-- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rusty_alloc
+- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rs_alloc
 - the full `opscan` table above — no op regressed
 - perl and sqlite, the two deterministic real-program verdicts — both improved
 
@@ -1137,7 +1137,7 @@ ways in two crates.
 
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — **32/32 suites, 0 failed**
-- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rusty_alloc
+- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rs_alloc
 - the full `opscan` table — **aligned −46.81, every other op +0.00**
 - perl and sqlite, the deterministic real-program verdicts — both improved
   slightly (−566 Ir each), neither regressed
@@ -1255,7 +1255,7 @@ this half, and it was not worth the trade.
 - `cargo clippy --workspace --all-targets --all-features` — clean (it caught an
   undocumented `unsafe` in #7 before the tests did)
 - `cargo test --workspace --all-features` — **32/32 suites, 0 failed**
-- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rusty_alloc
+- `corpus/sweep-all.sh 8` — **19/19** benchmarks complete under rs_alloc
 - full `opscan` — **all twelve pre-existing ops +0.00**; `liveset` 200.08 → 78.55
 - perl **−832 Ir**, sqlite **−1,607 Ir** — both deterministic, both improved
 
@@ -1298,7 +1298,7 @@ earlier campaigns, is comfortably inside that band and means nothing.
 
 ### Finding 2: sh8bench is already won
 
-|                                                                                                   |    rusty_alloc |       mimalloc |     ra/mi |
+|                                                                                                   |    rs_alloc |       mimalloc |     ra/mi |
 | ------------------------------------------------------------------------------------------------- | -------------: | -------------: | --------: |
 | program Ir                                                                                        | 31,318,898,689 | 32,130,779,125 | **0.975** |
 | allocator Ir                                                                                      | 20,732,556,479 | 21,532,820,039 | **0.963** |
@@ -1395,7 +1395,7 @@ effect.
 
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — **32/32 suites, 0 failed**
-- `cargo test -p rusty_alloc --features debug_checks` — 0 failed (**this is the
+- `cargo test -p rs_alloc --features debug_checks` — 0 failed (**this is the
   gate that refused #5**)
 - `corpus/sweep-all.sh 8` — **19/19**
 - full `opscan` — **all thirteen ops +0.00** (#4 touches span carving, which the
@@ -1517,7 +1517,7 @@ check away duplicates the whole function. Declined at 0.35% of one benchmark.
 
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — **32/32 suites, 0 failed**
-- `cargo test -p rusty_alloc --features debug_checks` — 0 failed
+- `cargo test -p rs_alloc --features debug_checks` — 0 failed
 - `corpus/sweep-all.sh 8` — **19/19**
 - full `opscan` — no op regressed; `calloc` **−2.06**
 - perl **−7,329 Ir**, sqlite **−3,322 Ir**
@@ -1637,7 +1637,7 @@ no admissible way to verify one.
 
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — **32/32 suites, 0 failed**
-- `cargo test -p rusty_alloc --features debug_checks` — 0 failed
+- `cargo test -p rs_alloc --features debug_checks` — 0 failed
 - `corpus/sweep-all.sh 8` — **19/19**
 - full `opscan` — no op regressed
 - perl **−9,672 Ir**, sqlite **−4,151 Ir**
@@ -1667,7 +1667,7 @@ single instruction, and that is what made the rest of this section possible.
 
 ### The finding: sh6bench is where we are behind, and it is one thing
 
-|                                                                                     |       rusty_alloc |      mimalloc |                 delta |
+|                                                                                     |       rs_alloc |      mimalloc |                 delta |
 | ----------------------------------------------------------------------------------- | ----------------: | ------------: | --------------------: |
 | allocator Ir                                                                        |     8,005,465,906 | 7,960,789,811 | **+44.7 M (1.0056×)** |
 | `malloc`                                                                            |     14.99 Ir/call |         16.00 |    **−1.01 → −195 M** |
@@ -1889,7 +1889,7 @@ sh6bench (**−2,319,579**) as well.
 
 ### Where the remaining deficit is, and where it is not
 
-| cfrac, per call                                                                             |  rusty_alloc |  mimalloc |  effect on the program |
+| cfrac, per call                                                                             |  rs_alloc |  mimalloc |  effect on the program |
 | ------------------------------------------------------------------------------------------- | -----------: | --------: | ---------------------: |
 | `malloc`                                                                                    |     14.92 Ir |     16.00 |     **−99 M** (we win) |
 | `malloc_generic`                                                                            |       ~59 Ir |     107.3 |    **−124 M** (we win) |
@@ -1970,7 +1970,7 @@ means a FASTER allocator is handed MORE work. In one second under callgrind:
 
 |                                                                                                           | operations completed | allocator Ir |
 | --------------------------------------------------------------------------------------------------------- | -------------------: | -----------: |
-| rusty_alloc                                                                                               |        **2,525,001** |  130,100,519 |
+| rs_alloc                                                                                               |        **2,525,001** |  130,100,519 |
 | mimalloc                                                                                                  |            1,745,458 |  107,200,100 |
 
 **We did 45% more work, so our total is 21% higher.** Read as an aggregate this
@@ -2010,7 +2010,7 @@ twice over. `bench/sizedchurn.sh` wraps it.
 
 Split by phase, on the exact driver, we are ahead of upstream everywhere:
 
-| per operation                                                                                                          | rusty_alloc | mimalloc |
+| per operation                                                                                                          | rs_alloc | mimalloc |
 | ---------------------------------------------------------------------------------------------------------------------- | ----------: | -------: |
 | allocation side                                                                                                        |   **26.24** |    30.90 |
 | free side                                                                                                              |   **29.39** |    33.45 |
@@ -2036,12 +2036,12 @@ arm is not — see §17 on sh6bench, where the same effect is ±635 k.
 The practical consequence is that **our margin here can only be stated as a
 range: 0.834× to 0.861×.** The per-phase comparisons in the result table above
 come from one mi run apiece and carry that same 3.3% uncertainty; the
-rusty_alloc side of every number in this section does not.
+rs_alloc side of every number in this section does not.
 
 ### Finding 4: the corpus estimator mis-attributes C++ workloads
 
 `bench/opscan2.sh` is this repo's canonical per-op estimator, and it attributes
-cost by matching the SYMBOL NAME — `rusty_alloc` for our side, `mi_` for
+cost by matching the SYMBOL NAME — `rs_alloc` for our side, `mi_` for
 upstream's. Its header explains why it does that rather than match the object:
 `callgrind_annotate` elides the `[object]` suffix on continuation lines, which
 under-counted this allocator ~4x once already.
@@ -2052,7 +2052,7 @@ which carry NEITHER allocator's name — they are 74% of our allocator's cost on
 this driver, and the pattern misses every one of them while picking up source
 paths outside the allocator on our side. Measured both ways on the same run:
 
-| attribution                                                                                      | rusty_alloc |   mimalloc | verdict it gives  |
+| attribution                                                                                      | rs_alloc |   mimalloc | verdict it gives  |
 | ------------------------------------------------------------------------------------------------ | ----------: | ---------: | ----------------- |
 | by symbol name (`opscan2.sh`'s rule)                                                             |      78.563 |     63.628 | we lose by 23%    |
 | **by object, from the raw file**                                                                 |  **52.920** | **61.489** | **we win by 14%** |
@@ -2143,7 +2143,7 @@ small.
 
 - `cargo clippy --workspace --all-targets --all-features` — clean
 - `cargo test --workspace --all-features` — 32 suites, 0 failed
-- `cargo test -p rusty_alloc --features debug_checks` — 0 failed (it is what
+- `cargo test -p rs_alloc --features debug_checks` — 0 failed (it is what
   confirmed W7's branch is unreachable)
 - `corpus/sweep-all.sh 8` — **19/19**, sweep passed
 - full `opscan` — **no op moved** (small 59.22, batch_lifo 59.12, big/large

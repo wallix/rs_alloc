@@ -8,7 +8,7 @@
 # Ir/op number is an average over a changing workload, not a per-op cost.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_opscan"
 gcc -O2 -o "$BIN" "$root/bench/opscan.c" || exit 1

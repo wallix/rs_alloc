@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CORRECTNESS sweep over every built mimalloc-bench binary: does each program
-# RUN TO COMPLETION on rusty_alloc, with the oracle arm beside it so a failure
+# RUN TO COMPLETION on rs_alloc, with the oracle arm beside it so a failure
 # attributes immediately (breaks under ra only = our defect; breaks under both
 # = the benchmark/config). This is the run-everything companion to
 # run-suite.sh's four-benchmark Tier-A timing gate — exit codes and (for
@@ -12,7 +12,7 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bench="$root/corpus/mimalloc-bench/out/bench"
 benchdir="$root/corpus/mimalloc-bench/bench"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 procs="${1:-8}"
 tmo="${SWEEP_TIMEOUT:-300}"
@@ -79,4 +79,4 @@ for spec in "${tests[@]}"; do
 done
 echo
 if [ "$fails" -ne 0 ]; then echo "SWEEP FAILED: $fails ra-attributable failure(s)"; exit 1; fi
-echo "SWEEP PASSED: every benchmark runs to completion on rusty_alloc"
+echo "SWEEP PASSED: every benchmark runs to completion on rs_alloc"

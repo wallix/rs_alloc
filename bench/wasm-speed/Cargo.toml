@@ -8,11 +8,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty_alloc-api = { path = "../../crates/rusty_alloc_api", optional = true }
-rusty_alloc = { path = "../../crates/rusty_alloc", optional = true }
+rs_alloc-api = { path = "../../crates/rs_alloc_api", optional = true }
+rs_alloc = { path = "../../crates/rs_alloc", optional = true }
 
 [features]
-ra = ["dep:rusty_alloc-api", "dep:rusty_alloc"]
+ra = ["dep:rs_alloc-api", "dep:rs_alloc"]
 
 [profile.release]
 opt-level = 3

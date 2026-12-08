@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-operation side-by-side scan: rusty_alloc vs mimalloc vs glibc.
+# Per-operation side-by-side scan: rs_alloc vs mimalloc vs glibc.
 #
 # METHOD (deterministic — no clock, no noise, no pinning needed):
 #   For every op and every arm, run the SAME binary under callgrind at N and 2N
@@ -13,7 +13,7 @@
 # the table doubles as the optimization ranking.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_opscan"
 

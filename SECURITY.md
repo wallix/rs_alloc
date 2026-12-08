@@ -1,6 +1,6 @@
 # Security Policy
 
-rusty_alloc is a memory allocator: memory-safety defects in it are, by
+rs_alloc is a memory allocator: memory-safety defects in it are, by
 definition, security defects in every program that links it. Reports are
 taken seriously and handled fast — the project's record is a same-day fix and
 a yank recommendation for the one shipped regression reported to date.
@@ -10,7 +10,7 @@ a yank recommendation for the one shipped regression reported to date.
 **Please do not open a public issue for a suspected vulnerability.**
 
 Report privately via **GitHub Security Advisories**:
-<https://github.com/remade-with-rust/rusty_alloc/security/advisories/new>
+<https://github.com/wallix/rs_alloc/security/advisories/new>
 
 What to include, if you can: the version, the target
 (OS/architecture/features), a minimal reproducer or crash artifact, and
@@ -34,7 +34,7 @@ use-after-frees, fixed in 0.4.0) — upgrade rather than report against them.
 
 ## Scope
 
-In scope: the published crates `rusty_alloc` and `rusty_alloc-api` — heap
+In scope: the published crates `rs_alloc` and `rs_alloc-api` — heap
 corruption, use-after-free, double-free acceptance, data races, information
 disclosure through allocator state, and denial-of-service beyond what a
 malloc contract permits.

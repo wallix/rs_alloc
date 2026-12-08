@@ -8,9 +8,9 @@
 export PERL_HASH_SEED=0 PERL_PERTURB_KEYS=0
 prev=$1; new=$2; shift 2
 W=/root/slh/mine; mkdir -p $W
-lib() { echo /root/slh/t-mine-$(basename "$1")/release/librusty_alloc_override.so; }
+lib() { echo /root/slh/t-mine-$(basename "$1")/release/librs_alloc_override.so; }
 for t in "$prev" "$new"; do
-  ( cd "$t" && CARGO_TARGET_DIR=/root/slh/t-mine-$(basename "$t") cargo build -q --release -p rusty_alloc-override ) || { echo "BUILD FAILED: $t"; exit 1; }
+  ( cd "$t" && CARGO_TARGET_DIR=/root/slh/t-mine-$(basename "$t") cargo build -q --release -p rs_alloc-override ) || { echo "BUILD FAILED: $t"; exit 1; }
 done
 gcc -O2 -o $W/opscan "$new/bench/opscan.c" -lpthread || exit 1
 cat > $W/thr.c <<'EOF'

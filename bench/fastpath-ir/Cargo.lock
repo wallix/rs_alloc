@@ -6,7 +6,7 @@ version = 4
 name = "fastpath-ir"
 version = "0.0.0"
 dependencies = [
- "rusty_alloc-api",
+ "rs_alloc-api",
 ]
 
 [[package]]
@@ -22,7 +22,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
-name = "rusty_alloc"
+name = "rs_alloc"
 version = "2.2.0"
 dependencies = [
  "libc",
@@ -31,10 +31,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "rusty_alloc-api"
+name = "rs_alloc-api"
 version = "2.2.0"
 dependencies = [
- "rusty_alloc",
+ "rs_alloc",
 ]
 
 [[package]]

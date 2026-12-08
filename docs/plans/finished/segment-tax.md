@@ -142,7 +142,7 @@ divergence note. The aligned paths needed no change — mid-size aligned
 requests flow through oversize-and-adjust onto 64 KiB-aligned span payloads.
 
 F5 is two probes and a gate: `ra_hold` / `ra_hold_mix` exports in
-`rusty_alloc-wasm` (the report's §7 instrument, fresh module instance per
+`rs_alloc-wasm` (the report's §7 instrument, fresh module instance per
 data point), driven by a waste table in `bench/wasm-selftest.mjs` whose
 bounds are the segment geometry; plus five native structural tests
 (`tests/span_packing.rs`) asserting co-tenancy by segment base address.

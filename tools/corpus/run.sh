@@ -7,10 +7,10 @@
 # `--cfg ra_single_threaded`) and adds a field to `heap::Heap`. Both are
 # invisible here and land on consumers.
 #
-#   BASELINE   the consumer exactly as it is on disk -- its pinned rusty_alloc
+#   BASELINE   the consumer exactly as it is on disk -- its pinned rs_alloc
 #              from crates.io. Establishes it was green to begin with, so a red
 #              CANDIDATE can be blamed on us rather than on it.
-#   CANDIDATE  the same consumer with every rusty_alloc* requirement rewritten
+#   CANDIDATE  the same consumer with every rs_alloc* requirement rewritten
 #              to this working tree.
 #
 # `[patch.crates-io]` CANNOT do this: a patch has to satisfy the original
@@ -38,13 +38,13 @@ esac
 mode="check"
 [ "${1:-}" = "--test" ] && mode="test"
 
-ALLOC="$root/crates/rusty_alloc"
-API="$root/crates/rusty_alloc_api"
+ALLOC="$root/crates/rs_alloc"
+API="$root/crates/rs_alloc_api"
 
 pass=0; fail=0; skip=0
 declare -a ROWS
 
-# Rewrite every rusty_alloc* requirement in a tree to point at this checkout.
+# Rewrite every rs_alloc* requirement in a tree to point at this checkout.
 # Handles the three shapes seen in the corpus: a bare version, a version with
 # `default-features`, and a workspace-level entry.
 repoint() {
@@ -79,18 +79,18 @@ PY
     done
 }
 
-# Consumers that reach us THROUGH the `rusty_alloc_default` shim (rusty_zstd)
-# name no `rusty_alloc*` crate themselves, so `repoint` leaves them on the
+# Consumers that reach us THROUGH the `rs_alloc_default` shim (rusty_zstd)
+# name no `rs_alloc*` crate themselves, so `repoint` leaves them on the
 # published shim — and the published shim pins the crates.io allocator. Until
 # 2026-09-25 their candidate therefore tested the release, not this tree. Patch
 # the shim to a copy of the local checkout that IS repointed. A
 # `[patch.crates-io]` is legal here: the local shim carries the same version.
-SHIM_SRC="${RA_SHIM_SRC:-$root/../rusty_alloc_default}"
+SHIM_SRC="${RA_SHIM_SRC:-$root/../rs_alloc_default}"
 patch_shim() {
   local tree="$1"
-  grep -rqsE --include=Cargo.toml --exclude-dir=target '^rusty_alloc_default\s*=' "$tree" || return 0
+  grep -rqsE --include=Cargo.toml --exclude-dir=target '^rs_alloc_default\s*=' "$tree" || return 0
   # The shim is a consumer in its own right; it is repointed directly.
-  grep -qE '^name\s*=\s*"rusty_alloc_default"' "$tree/Cargo.toml" 2>/dev/null && return 0
+  grep -qE '^name\s*=\s*"rs_alloc_default"' "$tree/Cargo.toml" 2>/dev/null && return 0
   local shim="$work/_shim"
   if [ ! -d "$shim" ]; then
     [ -d "$SHIM_SRC" ] || { echo "  (no $SHIM_SRC to patch the shim with)" >&2; return 0; }
@@ -100,15 +100,15 @@ patch_shim() {
   fi
   local p; p="$(cygpath -m "$shim" 2>/dev/null || echo "$shim")"
   if grep -q '^\[patch.crates-io\]' "$tree/Cargo.toml"; then
-    sed -i "/^\[patch.crates-io\]/a rusty_alloc_default = { path = \"$p\" }" "$tree/Cargo.toml"
+    sed -i "/^\[patch.crates-io\]/a rs_alloc_default = { path = \"$p\" }" "$tree/Cargo.toml"
   else
-    printf '\n[patch.crates-io]\nrusty_alloc_default = { path = "%s" }\n' "$p" >> "$tree/Cargo.toml"
+    printf '\n[patch.crates-io]\nrs_alloc_default = { path = "%s" }\n' "$p" >> "$tree/Cargo.toml"
   fi
 }
 
 # Did the candidate actually build THIS tree? A registry `source` on any
-# rusty_alloc crate in its lock means no — and such a row used to PASS.
-# `identity = "registry"`: build the candidate with rusty_alloc STILL a
+# rs_alloc crate in its lock means no — and such a row used to PASS.
+# `identity = "registry"`: build the candidate with rs_alloc STILL a
 # crates.io package and only its SOURCE swapped for this tree's. A path
 # dependency gets a different package id, so different symbol hashes, and LLVM
 # makes different inlining decisions. 2.2.4's MSVC funclet defect fails
@@ -119,14 +119,14 @@ patch_shim() {
 registry_swap() {
   local tree="$1" vend="$1.vendor" ver
   ver="$(grep -m1 '^version' "$root/Cargo.toml" | cut -d'"' -f2)"
-  (cd "$tree" && cargo update -q -p rusty_alloc-api --precise "$ver") >/dev/null 2>&1 || true
+  (cd "$tree" && cargo update -q -p rs_alloc-api --precise "$ver") >/dev/null 2>&1 || true
   rm -rf "$vend"
   # The config `cargo vendor` prints covers git sources too, not just crates.io.
   (cd "$tree" && cargo vendor --versioned-dirs "$vend") >"$vend.toml" 2>/dev/null || return 1
   local n=0 d
-  for d in "$vend"/rusty_alloc-[0-9]* "$vend"/rusty_alloc-api-[0-9]*; do
+  for d in "$vend"/rs_alloc-[0-9]* "$vend"/rs_alloc-api-[0-9]*; do
     [ -d "$d" ] || continue
-    case "$d" in *rusty_alloc-api-*) src="$root/crates/rusty_alloc_api/src" ;; *) src="$root/crates/rusty_alloc/src" ;; esac
+    case "$d" in *rs_alloc-api-*) src="$root/crates/rs_alloc_api/src" ;; *) src="$root/crates/rs_alloc/src" ;; esac
     rm -rf "$d/src" && cp -r "$src" "$d/src" || return 1
     python3 - "$d/.cargo-checksum.json" <<'PY2' || return 1
 import json, sys
@@ -142,7 +142,7 @@ PY2
 resolved_from_registry() {
   local lock="$1/Cargo.lock"
   [ -f "$lock" ] || return 1
-  awk '/^name = "rusty_alloc(-api)?"$/ { n = 1; next }
+  awk '/^name = "rs_alloc(-api)?"$/ { n = 1; next }
        n && /^source = "registry/ { bad = 1 }
        /^$/ { n = 0 }
        END { exit !bad }' "$lock"
@@ -197,7 +197,7 @@ run_one() {
   [ -n "$feats" ] && fargs=(--features "$feats")
   # `-p` where the consumer names one: applying a `rusty-alloc` feature across a
   # whole workspace can install the global allocator twice (rusty_zstd's CLI
-  # bins and `rusty_alloc_default` both claim it), which is this harness picking
+  # bins and `rs_alloc_default` both claim it), which is this harness picking
   # the wrong target rather than anything being wrong downstream.
   [ -n "${pkg:-}" ] && fargs+=(-p "$pkg")
   # `build = "release"`: this consumer is built, not checked or tested, in ITS
@@ -251,7 +251,7 @@ run_one() {
   cand_rc=$?
 
   if [ "$ident" != "registry" ] && resolved_from_registry "$dst"; then
-    echo "  NOT-REPOINTED  the candidate resolved rusty_alloc from crates.io -- this row tests nothing"
+    echo "  NOT-REPOINTED  the candidate resolved rs_alloc from crates.io -- this row tests nothing"
     ROWS+=("NOT-REPOINTED|$name|candidate still built the crates.io allocator")
     fail=$((fail + 1))
     return
@@ -283,7 +283,7 @@ run_one() {
     # be broken for its own reasons -- a missing dependency, a resolver shift
     # from the rewritten manifest -- and blaming the upgrade for it would make
     # this harness worse than useless: it would cry wolf until someone muted it.
-    echo "  UNRELATED  candidate red, but no rusty_alloc symbol in the error"
+    echo "  UNRELATED  candidate red, but no rs_alloc symbol in the error"
     echo "$cand_out" | grep -E "^error" | head -2 | sed 's/^/        /'
     ROWS+=("UNRELATED|$name|$(echo "$cand_out" | grep -E '^error' | head -1 | cut -c1-70)")
     skip=$((skip + 1))

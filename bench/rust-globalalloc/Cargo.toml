@@ -1,5 +1,5 @@
 # Deterministic Rust workloads for the `GlobalAlloc` entry points
-# (`rusty_alloc_api::RustyAlloc`), which no C instrument in this repository
+# (`rs_alloc_api::RsAlloc`), which no C instrument in this repository
 # reaches: `__rust_alloc` and friends, hashbrown's 16-byte-aligned tables,
 # over-aligned realloc, and the drop path. Standalone (its own workspace) so the
 # main build never compiles it. Run `bench/rust-globalalloc.sh` under WSL/Linux.
@@ -13,7 +13,7 @@ publish = false
 
 [dependencies]
 # `allocator-api` for the `vec_*` workloads (Rust 1.100).
-rusty_alloc-api = { path = "../../crates/rusty_alloc_api", features = ["allocator-api"] }
+rs_alloc-api = { path = "../../crates/rs_alloc_api", features = ["allocator-api"] }
 
 [profile.release]
 debug = true

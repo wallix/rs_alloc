@@ -3,7 +3,7 @@
 # Usage: churn.sh [runs]
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 bin="$HOME/ra_churn"
 runs="${1:-5}"
 

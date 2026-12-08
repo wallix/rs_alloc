@@ -374,7 +374,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(op, "calloc_big"))  op_calloc(4096, n);
     /* A large zeroed block (a span of its own): every reuse of a span that
      * was purged in between needs no zeroing. Run under
-     * RUSTY_ALLOC_PURGE_DELAY=0 to purge at every free. */
+     * RS_ALLOC_PURGE_DELAY=0 to purge at every free. */
     else if (!strcmp(op, "calloc_large")) op_calloc(256 * 1024, n);
     else if (!strcmp(op, "batch_lifo"))  op_batch(64, n, 1);
     else if (!strcmp(op, "batch_fifo"))  op_batch(64, n, 0);

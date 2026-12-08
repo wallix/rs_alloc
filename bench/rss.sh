@@ -8,7 +8,7 @@
 #   1. PERL_HASH_SEED=0. Perl randomises its hash seed per process, so every
 #      run allocated a DIFFERENT pattern. Pinning it makes the workload
 #      deterministic, which is the single biggest variance source here.
-#   2. A NULL ARM: rusty_alloc against itself. Whatever spread that reports is
+#   2. A NULL ARM: rs_alloc against itself. Whatever spread that reports is
 #      the floor; nothing smaller than it is a result. This is the same rule
 #      bench/wallclock.sh applies to time, applied to memory.
 #
@@ -16,7 +16,7 @@
 # ra-vs-mi delta, the honest answer is "below measurement resolution".
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 N="${N:-11}"
 
@@ -59,13 +59,13 @@ row() { # label, preload, extra env...
 
 echo "PEAK RSS — N=$N per arm, PERL_HASH_SEED pinned"
 echo
-echo "=== NULL ARM (rusty_alloc vs ITSELF) — this is the floor"
-row "null A: rusty_alloc"            "$RA"
-row "null B: rusty_alloc (same)"     "$RA"
+echo "=== NULL ARM (rs_alloc vs ITSELF) — this is the floor"
+row "null A: rs_alloc"            "$RA"
+row "null B: rs_alloc (same)"     "$RA"
 echo
 echo "=== comparison"
 row "mimalloc"                       "$MI"
 row "glibc (system)"                 ""
-row "rusty_alloc PURGE_DELAY=10"     "$RA" MIMALLOC_PURGE_DELAY=10
+row "rs_alloc PURGE_DELAY=10"     "$RA" MIMALLOC_PURGE_DELAY=10
 echo
 echo "Any ra-vs-mi difference smaller than the NULL ARM's spread is NOT a result."

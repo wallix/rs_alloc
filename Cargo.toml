@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/rusty_alloc",
-    "crates/rusty_alloc_api",
-    "crates/rusty_alloc_ffi",
-    "crates/rusty_alloc_override",
-    "crates/rusty_alloc_bench",
-    "crates/rusty_alloc_wasm",
+    "crates/rs_alloc",
+    "crates/rs_alloc_api",
+    "crates/rs_alloc_ffi",
+    "crates/rs_alloc_override",
+    "crates/rs_alloc_bench",
+    "crates/rs_alloc_wasm",
 ]
 
 [workspace.package]
@@ -128,7 +128,7 @@ members = [
 # added the ecosystem section to the WORKSPACE-ROOT README, which is the
 # GitHub-facing one. Each published crate declares `readme = "README.md"`,
 # resolved relative to its own directory, so crates.io renders
-# `crates/rusty_alloc/README.md` and `crates/rusty_alloc_api/README.md` — two
+# `crates/rs_alloc/README.md` and `crates/rs_alloc_api/README.md` — two
 # different files that never got the section. Fixed here, in both, and
 # verified by extracting the packaged `.crate` before publishing rather than
 # checking the live page afterwards.
@@ -140,7 +140,7 @@ edition = "2024"
 # older toolchain fails with a syntax error instead of a version message.
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/remade-with-rust/rusty_alloc"
+repository = "https://github.com/wallix/rs_alloc"
 # Portfolio convention (matches rusty_h264): homepage is Mata Network, the
 # parent org, not the GitHub org.
 homepage = "https://www.mata.network/"
@@ -234,7 +234,7 @@ debug = false
 # The lint reads one build's configuration, and this crate's dependencies are
 # chosen by configuration: under miri the OS layer is the mock backend, so
 # `libc` is unused in that build and only that build, and `cargo miri test -p
-# rusty_alloc` stopped at "unused dependency `libc`" before compiling a line.
+# rs_alloc` stopped at "unused dependency `libc`" before compiling a line.
 # Found by the first full gate run after the change. A lint that cannot see
 # `cfg` cannot be an error here.
 #

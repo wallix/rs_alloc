@@ -14,8 +14,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-mkdir -p "$tmp/crates/rusty_alloc/src"
-cat > "$tmp/crates/rusty_alloc/src/alloc.rs" <<'EOF'
+mkdir -p "$tmp/crates/rs_alloc/src"
+cat > "$tmp/crates/rs_alloc/src/alloc.rs" <<'EOF'
 fn discarded_results() {
     let _ = self.adopt_segment(aseg);
     let _ = self.retire_span(seg, p);

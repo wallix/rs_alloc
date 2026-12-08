@@ -64,7 +64,7 @@ only after a full table scan fails, reserves another default-sized arena
 
 ## Evidence
 
-New steady-state arm in the wasm selftest (`rusty_alloc_wasm::selftest`,
+New steady-state arm in the wasm selftest (`rs_alloc_wasm::selftest`,
 codes 11/12): N identical alloc/free cycles at 4 MiB (medium page), 20 MiB
 (the huge route — the reporter's exact shape), and 33 MiB (ragged huge, pins
 the rounding), asserting linear memory does not grow after each shape's first
@@ -98,13 +98,13 @@ all 13 opscan ops unchanged (`huge` 647.00 predates this work).
   standing assumption of `prim/wasm.rs`). The atomics are ordered correctly
   anyway; a future threaded-wasm backend must revisit the lock-free scan vs
   in-place extension pairing.
-- `ffai-wasm` pinned rusty_alloc as its global allocator before this fix; its
+- `ffai-wasm` pinned rs_alloc as its global allocator before this fix; its
   A/B measured peak, not a growth curve. It needs the fixed release, and its
   own steady-state arm if it keeps an allocator A/B.
 
 ## Interim workaround (pre-fix builds only)
 
-One `rusty_alloc::arena::reserve_os_memory_ex(n << 20, true, false, false)`
+One `rs_alloc::arena::reserve_os_memory_ex(n << 20, true, false, false)`
 at init: costs n MiB of linear memory up front, then flat — the reporter
 measured 20 × 20 MiB cycles at +0.0 MiB with a 256 MiB reserve. Unnecessary
 from the fixed release onward.

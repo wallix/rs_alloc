@@ -16,7 +16,7 @@ ways, `--cfg ra_single_threaded --cfg ra_small_profile`, `size -A` and
 
 Verified position after 2.0.2:
 
-| | esp-alloc | rusty_alloc 2.0.2 |
+| | esp-alloc | rs_alloc 2.0.2 |
 |---|---:|---:|
 | allocator code | 1,043 B / 6 symbols | 8,297 B / 37 symbols |
 | firmware flash content | 60,361 B | 68,445 B (**+13.4 %**) |
@@ -278,7 +278,7 @@ in the CHANGELOG.
 
 ### 7.4 What it costs now, arm to arm
 
-| section | `esp-alloc` | `rusty_alloc` (main) | delta | 2.0.2 | 2.0.1 |
+| section | `esp-alloc` | `rs_alloc` (main) | delta | 2.0.2 | 2.0.1 |
 |---|---:|---:|---:|---:|---:|
 | `.text` | 50,337 | 51,165 | **+828** | +3,884 | +12,080 |
 | `.rodata` | 7,724 | 10,120 | **+2,396** | +1,880 | +2,400 |
@@ -294,7 +294,7 @@ in the CHANGELOG.
 
 The `.rodata` row now carries the 1,808-byte sentinel template that used to
 be counted in `.data`; the rest of it is unchanged (the bin table blob is
-gone, the panic messages and source paths remain). `rusty_alloc` now uses
+gone, the panic messages and source paths remain). `rs_alloc` now uses
 16 bytes LESS `.data` than `esp-alloc` and 284 bytes more static RAM in
 total, against 3,092 two releases ago. The `.text` delta of 828 is still
 smaller than the 4,313 bytes of attributed code for the reason the last

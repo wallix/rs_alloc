@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tier-A arms over the BUILT mimalloc-bench binaries — no bench.sh patching:
-#   ra  = LD_PRELOAD librusty_alloc_override.so (ours)
+#   ra  = LD_PRELOAD librs_alloc_override.so (ours)
 #   mi  = LD_PRELOAD the oracle libmimalloc.so
 #   sys = plain glibc
 # Standard invocations mirror bench.sh. Usage:
@@ -8,7 +8,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bench="$root/corpus/mimalloc-bench/out/bench"
-ra_lib="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+ra_lib="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 mi_lib="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 
 arm="$1"; name="$2"; rep="${3:-1}"

@@ -1,4 +1,4 @@
-# rusty_alloc LEDGER
+# rs_alloc LEDGER
 
 One entry per milestone/brick: what landed, the numbers with their method lines,
 what was reverted and **which kind** of revert (measured-worse vs within-noise).
@@ -32,14 +32,14 @@ meanings for the consumers who set them (rusty_WRT, the MATA app).
 ## DOWNSTREAM CORPUS — real consumers on this tree after four curiosity rounds (2026-09-25)
 
 Every consumer below built against THIS working tree, verified per row from
-the candidate's `Cargo.lock` (`rusty_alloc` 2.2.0 by path, no registry
+the candidate's `Cargo.lock` (`rs_alloc` 2.2.0 by path, no registry
 source) — a check the harness did not have, and whose absence had let two
 rows pass while testing the crates.io allocator (`tools/corpus/README.md`,
 lessons 5–7).
 
 | check | platform | result |
 |---|---|---|
-| `tools/corpus/run.sh --test`: spacedb-sdk, spacedb-sdk `secure`, rusty_alloc_default, rusty_zstd, spacedb published mirror | Windows | **5 PASS** |
+| `tools/corpus/run.sh --test`: spacedb-sdk, spacedb-sdk `secure`, rs_alloc_default, rusty_zstd, spacedb published mirror | Windows | **5 PASS** |
 | same: rusty_maplibre | Windows | FAIL on the known 2.0.0 `no_std` break; with the documented migration, **1,199 passed, 0 failed** |
 | spacedb-sdk and `secure`, rusty_zstd (C cross tests vs zstd 1.5.7) | Linux | 12 + 12 + **174 passed, 0 failed** |
 | SpaceDB whole workspace, this tree `LD_PRELOAD`ed into every test binary | Linux | **314 passed, 0 failed** |
@@ -108,7 +108,7 @@ which decided perl, sqlite and python, are unaffected.
    One walk that looks only at entries starting with either prefix keeps the
    old semantics exactly (first occurrence wins, a value too long for the
    buffer reads as unset and falls back to `MIMALLOC_`, an unparsable
-   `RUSTY_ALLOC_` value keeps the default); `tests/options_env.rs` now pins
+   `RS_ALLOC_` value keeps the default); `tests/options_env.rs` now pins
    those three, on the old path (Windows) and the new one (Linux). The saving
    grows with the environment: this box's shell has 21 variables.
 2. **`malloc_aligned_pow2` is `#[inline]`**, so `posix_memalign` and
@@ -120,7 +120,7 @@ which decided perl, sqlite and python, are unaffected.
    already pops without collecting; remote frees are still collected, and the
    latch still set, when the list runs dry. `big`/`large` −3.50, `mixed`
    −2.88, perl −26,655.
-4. **C++ aligned `new` takes the pow2 fast path** (`rusty_alloc_ffi`):
+4. **C++ aligned `new` takes the pow2 fast path** (`rs_alloc_ffi`):
    `align_val_t` must be a power of two, tested the cheap way (`x & (x-1)`;
    `is_power_of_two()` is a SWAR popcount without `popcnt`), with anything
    else keeping the old checked route and its error. `alignednew` −3.88.
@@ -192,7 +192,7 @@ than ours on every opscan op, so every target below came from our own code.
    last-level misses (+2.2 % to +6.4 %); this floor, measured with cachegrind:
    perl +4,487 D1 misses and **+9** LL, sqlite +55 D1 and +94 LL.
 2. **`GlobalAlloc` serves alignment up to two words from the natural classes**
-   (`rusty_alloc_api`, `NATURAL_ALIGN`). `bins::bin` rounds to even word
+   (`rs_alloc_api`, `NATURAL_ALIGN`). `bins::bin` rounds to even word
    counts, so every block of two words or more is two-word aligned — 16 bytes
    on x86-64, which is what hashbrown asks for on every table. Those layouts
    took the aligned path on every allocation and allocate-copy-free on every
@@ -470,7 +470,7 @@ built, scanned and put through the real-program gate before the next.
   sentinel: flat; the callers test the SIGN and LLVM already folds both into
   one `js`.
 - **Debug-only `stats.extends`** — not built: the release bench prints it
-  as a work-parity counter (`rusty_alloc_bench` `COUNTERS`, the wasm speed
+  as a work-parity counter (`rs_alloc_bench` `COUNTERS`, the wasm speed
   probe), the same reason `stats.generic` stays live. Likewise inlining
   `malloc_aligned` into the C shims, already refuted at +4.56 (2026-08-21).
 
@@ -481,9 +481,9 @@ refuses to report unless the library file is newer, and prints a code
 checksum. And the per-instruction join is what found #2, #5, #6 and #8 —
 each was invisible at function granularity.
 
-**Gates.** See the commit; `cargo test -p rusty_alloc` at default,
+**Gates.** See the commit; `cargo test -p rs_alloc` at default,
 `debug_checks`, `secure`, `blockmap` and `--cfg ra_small_profile`;
-`rusty_alloc-api` (incl. the re-entrancy gate) and `rusty_alloc-ffi`;
+`rs_alloc-api` (incl. the re-entrancy gate) and `rs_alloc-ffi`;
 no_std `--cfg ra_single_threaded` check; clippy clean on the new code;
 fmt; unsafe census 931 → 934 (`realloc_live`'s signature and block, and the
 medium arm's collect/pop split into two blocks), each rowed in `UNSAFE.md`.
@@ -493,7 +493,7 @@ mimalloc's arm — its opscan column is from earlier sessions.
 ## YOU SLOW, BRO — a huge `realloc` copied its reservation, and 251 start-up allocations re-entered the allocator (2026-09-24)
 
 `docs/plans/youslowbro.md`, from `rusty_esp_sense` (a candle + rayon host
-pipeline) measuring `rusty_alloc-api` 2.2.0 against mimalloc 0.1.52 and the
+pipeline) measuring `rs_alloc-api` 2.2.0 against mimalloc 0.1.52 and the
 Windows heap on the patterns that pipeline produces: parity or better on 13 of
 16 workloads, one real loss, one start-up cost, two memory notes.
 
@@ -558,8 +558,8 @@ the size ratchet is unmoved by construction. **On the consumer's counting
 probe: 263 allocations at start-up → 12, and mimalloc reads 12 on the same
 probe.** Two tests: `tests/options_env.rs` (a child process with both
 prefixes, the precedence rule, the boolean grammar and KiB scaling set, read
-back through `options::get`) and `rusty_alloc_api/tests/reentrancy.rs` (a
-depth-counting `GlobalAlloc` around `RustyAlloc`: 395 calls, **0 re-entrant**;
+back through `options::get`) and `rs_alloc_api/tests/reentrancy.rs` (a
+depth-counting `GlobalAlloc` around `RsAlloc`: 395 calls, **0 re-entrant**;
 it would have read 251). Unsafe census 928 → 931: one FFI block per prim
 backend and one `set_var` in a test, each rowed in `UNSAFE.md`.
 
@@ -580,8 +580,8 @@ missing recycler: the chunks come back through the arena bitmap and a fresh
 segment takes one; what rises is first-touch of the pages a 38 MB block never
 wrote in its 64 MiB pair. Backlog as `docs/opps.md` #11.
 
-**Gates.** `cargo test -p rusty_alloc` 144 passed / 0 failed (default), plus
-`--features debug_checks` and `--features secure`; `rusty_alloc-api` tests
+**Gates.** `cargo test -p rs_alloc` 144 passed / 0 failed (default), plus
+`--features debug_checks` and `--features secure`; `rs_alloc-api` tests
 including the new re-entrancy gate; clippy clean on the new code (the tree
 also carries `unexpected_cfgs` warnings for an unregistered `ra_small_wsize`
 knob from uncommitted work outside this campaign, in `types.rs` and
@@ -593,7 +593,7 @@ the opscan `realloc` and `huge` ops, where the static counts above predict
 ## OPENHEIMER, SPLIT — 202 findings, 139 withdrawn as hot-path tax; the one fix the log claimed and never wrote (2026-09-16)
 
 `docs/plans/openheimer-run.md`, from the campaign's red log
-(`openheimer/docs/results/rusty_alloc_openheimer_results.md`, 202 findings,
+(`openheimer/docs/results/rs_alloc_openheimer_results.md`, 202 findings,
 140 rated High, 1,395 lines of uncommitted diff). The brief was: keep what
 stops a hostile request at the door, drop what taxes the allocator.
 
@@ -664,7 +664,7 @@ default and `ra_small_profile`; gate-selftest, wasm-size, unsafe census
 ## LARGE-ALLOCATION CEILING — a 64 KiB block cost two segments; a geometry knob takes 1 block to 3 (2026-09-09)
 
 `docs/plans/finished/esp32-large-alloc-ceiling.md`, reported from the
-`rusty_zstd` bare-metal work: in a 256 KiB region `rusty_alloc` served ONE
+`rusty_zstd` bare-metal work: in a 256 KiB region `rs_alloc` served ONE
 64 KiB allocation and refused the second with 192 KiB free.
 
 **Confirmed on the board, and their hypothesis was right.** A segment's slice 0
@@ -833,7 +833,7 @@ geometries in CI. The two arms are the same tree, so the comparison is
 within-binary-config, immune to drift.
 
 **Gates.** clippy 0 on default / small / small+knob; `cargo test -p
-rusty_alloc` green on both geometries; the fixed-backend tests carve the
+rs_alloc` green on both geometries; the fixed-backend tests carve the
 region 0x1f0 past a 64 KiB line on purpose and assert a served segment is
 NOT absolutely aligned; `tests/region.rs` is a plain `static Region<N>` now
 (the firmware shape); gate-selftest 10/10 (new: `FIXED_REGION` forced true
@@ -981,7 +981,7 @@ three levers. All three taken, each its own brick, each measured on the linked
 ELF before the next was written.
 
 **Rig.** `xiao-s3-probe` (Janus `rusty_esp_dsp/firmware/`) copied to a scratch
-directory with `[patch.crates-io]` pointing `rusty_alloc` and `rusty_alloc-api`
+directory with `[patch.crates-io]` pointing `rs_alloc` and `rs_alloc-api`
 at the working tree and the git seam patched to its local checkout, so the two
 arms of every A/B differ only in this branch. Method line:
 `board=xiao-esp32s3 target=xtensa-esp32s3-none-elf toolchain=esp opt-level=3
@@ -1009,7 +1009,7 @@ thread-exit hook, 966 is creating a heap. The plan's suspicion (per-thread
 generality) was 6 % of it.
 
 **Two residues named.** `__ra_empty_heap_box` is 1,752 B of `.data` — flash
-and RAM both — and is the plan's "unattributed 1,371" that the `rusty_alloc`
+and RAM both — and is the plan's "unattributed 1,371" that the `rs_alloc`
 substring census could not see; left in place because removing it is a
 fast-path branch decision that wants churn numbers, not a size table. And the
 `esp-alloc` arm carries ~2.4 KB of `Debug` formatting to print its own stats,
@@ -1018,7 +1018,7 @@ so the arm-to-arm `.text` delta (+3,884) understates the allocator's code
 
 **Gates.** fmt; clippy host (default, small profile, all targets) and
 `riscv32imac` `no_std` at both geometries; full suite on default/`secure`/small
-profile; `rusty_alloc-api` `no_std`; wasm ratchet; `tools/gate-selftest.sh`
+profile; `rs_alloc-api` `no_std`; wasm ratchet; `tools/gate-selftest.sh`
 with a sixth mutation (`ONE_THREAD` forced true on the host must turn the
 subproc test red — it does, through `abandoned_push`'s `unreachable!`).
 
@@ -1062,7 +1062,7 @@ This is what closing them cost and what it changed.
 `--no-default-features`, and never targeted a chip. Every defect P0-P4e found —
 five in shipped code — would have passed it. New `embedded` job: the
 small-profile test suite, clippy on the small profile AND `no_std`, and builds
-of BOTH bare-metal RISC-V targets at BOTH geometries, plus `rusty_alloc-api`.
+of BOTH bare-metal RISC-V targets at BOTH geometries, plus `rs_alloc-api`.
 Xtensa stays out (not a stock rustup target); the board runs are evidence, not
 a gate. Every command in the job was run locally first.
 
@@ -1070,7 +1070,7 @@ a gate. Every command in the job was run locally first.
 
 `Cargo.toml` 1.1.5, README "1.1.4", tags stopping at v1.1.4, and a commit titled
 `chore: release v2.0.0`. Cause: release-plz titled the PR after
-`rusty_alloc_api`'s major while the workspace went to 1.1.5. README now says
+`rs_alloc_api`'s major while the workspace went to 1.1.5. README now says
 what is released and that `main` is ahead; CHANGELOG `[Unreleased]` documents
 every fix and addition from this campaign, so the next release notes are true
 rather than generated from nothing.
@@ -1128,7 +1128,7 @@ two files left CRLF because they are CRLF at HEAD.
 
 ### Final numbers
 
-| workload | esp-alloc | rusty_alloc | speedup |
+| workload | esp-alloc | rs_alloc | speedup |
 |---|---:|---:|---:|
 | 32 B alloc/free | 1,638 | 640 | **2.56x** |
 | 64 mixed, batched | 1,792 | 871 | **2.06x** |
@@ -1301,14 +1301,14 @@ both up one for the new regression test.
 ## SMALL-METAL P4c — 2.1-3.9x faster than esp-alloc on silicon, at 8.5x the RAM (2026-09-07)
 
 Footprint was measured to death in P4b and esp-alloc wins it structurally.
-Throughput is the half rusty_alloc is actually built for and it was
+Throughput is the half rs_alloc is actually built for and it was
 **unmeasured**, which made every claim about it an opinion. Measured now, on the
 same XIAO ESP32-S3 Sense at 240 MHz, same one-source-two-arms harness, both arms
 given the SAME 192 KiB.
 
 Nanoseconds per allocate/free pair, best of 5, NET of the measured harness floor:
 
-| workload | esp-alloc | rusty_alloc | speedup |
+| workload | esp-alloc | rs_alloc | speedup |
 |---|---:|---:|---:|
 | harness floor (no allocator call) | 162 | 162 | — |
 | 32 B alloc/free | 1,638 | **625** | **2.62x** |
@@ -1347,7 +1347,7 @@ confirmed the clock rather than the allocator had been under measurement.
 
 §2.9 estimated esp-alloc's floor at ~5.4 KiB from arithmetic. Measured by
 shrinking its heap until it fails: **esp-alloc runs the same fs workload in
-8 KiB**, versus rusty_alloc's 68 KiB. The honest headline is therefore
+8 KiB**, versus rs_alloc's 68 KiB. The honest headline is therefore
 **2.1-3.9x faster at 8.5x the RAM**, and both halves went into the README and
 the crate README — a speed claim published without its cost is one nobody should
 believe.
@@ -1532,7 +1532,7 @@ be tuned into conflict.
 
 ### What this does NOT do
 
-esp-alloc's floor is bytes-live-plus-headers (~5.4 KiB here); rusty_alloc's is
+esp-alloc's floor is bytes-live-plus-headers (~5.4 KiB here); rs_alloc's is
 `bins x slice`. These levers took 2.8x out of the gap and could not close it —
 §2.9's conclusion is unchanged. 68 KiB is below the 96 KiB the esp-alloc arm is
 *configured* with, but that is the example's number, not esp-alloc's floor, and
@@ -1550,13 +1550,13 @@ Board kill test green.
 
 P4 measured the price. It did not measure the cause, and the difference decides
 whether the gap to `esp-alloc` is a backlog or a floor. Asked on the board
-rather than reasoned about: arm B now prints rusty_alloc's always-on counters
+rather than reasoned about: arm B now prints rs_alloc's always-on counters
 and a per-bin census of every `GlobalAlloc` request.
 
 **Method.** Same XIAO ESP32-S3 Sense, same one-source two-arm harness, same
 `espino run --expect` kill test (still green, 62 lines). Two additions to arm B
-only: `rusty_alloc::alloc::stats()` at each stage, and an `AtomicU32[74]`
-incremented at `rusty_alloc::bins::bin(size)` on every acquiring path
+only: `rs_alloc::alloc::stats()` at each stage, and an `AtomicU32[74]`
+incremented at `rs_alloc::bins::bin(size)` on every acquiring path
 (`alloc`/`alloc_zeroed`/`realloc`). The census is in the wrapper, outside the
 allocator, so it counts requests the workload makes, not decisions the
 allocator takes — the two can then be compared.
@@ -1604,7 +1604,7 @@ arithmetic now agree, which is the check that the decomposition is real.
 4. Flash +11,296 B (+9.7 %) — real, not the scarce resource.
 
 **Not a lever:** esp-alloc's floor is `bytes live + headers` (~5.4 KiB here);
-rusty_alloc's is `bins x slice` (106 KiB here) **regardless of byte demand**.
+rs_alloc's is `bins x slice` (106 KiB here) **regardless of byte demand**.
 Different functions, not one function tuned differently. Levers 1 and 2 are
 worth taking on their own merits; they do not close 20x, and saying they might
 would be the dishonest version of this entry.
@@ -1622,7 +1622,7 @@ numbers are unchanged from P4: 135,168 used, 61,440 free, PEAK 4,914).
 P4 of `docs/plans/small-metal.md`, **on real hardware**: a Seeed XIAO
 ESP32-S3 Sense (esp32s3 rev v0.2, 8 MB flash, MAC 68:ee:8f:51:74:64) on COM4,
 Track B bare metal — `esp-hal` 1.2.0, `no_std`, `panic = "abort"`, the
-`ra_small_profile` geometry, `rusty_alloc-api` as `#[global_allocator]`.
+`ra_small_profile` geometry, `rs_alloc-api` as `#[global_allocator]`.
 
 ### Kill test: PASSED
 
@@ -1630,7 +1630,7 @@ The plan asks that the board print the filesystem geometry, the config file and
 the page title, and blink at the file's rate, with this allocator underneath:
 
 ```
-[heap] arm: rusty_alloc
+[heap] arm: rs_alloc
 littlefs 2.0: 1261 blocks of 4096
 config.json: { "blink_ms": 250, "greeting": "hello from data/config.json" }
 index.html: 318 bytes, title "blink-fs"
@@ -1664,7 +1664,7 @@ the full kill test under `esp-alloc`.
 The first attempt printed `esp_alloc::HEAP.used()` at three stages. It read
 **`used 0` at every one** — the file buffers are dropped before each sample. A
 perfectly clean number measuring nothing. And esp-alloc's `max_usage` is behind
-a feature `rusty_alloc` has no counterpart for, so it would have compared
+a feature `rs_alloc` has no counterpart for, so it would have compared
 against nothing.
 
 So the peak is measured **outside both**, by the same code in both arms: a
@@ -1676,7 +1676,7 @@ identically by both arms.
 
 ### The numbers
 
-| | esp-alloc | rusty_alloc |
+| | esp-alloc | rs_alloc |
 |---|---:|---:|
 | **workload PEAK live bytes** (shared instrument) | **4,914** | **4,914** |
 | region given | 96 KiB | 192 KiB |
@@ -1690,7 +1690,7 @@ allocation work, so the allocator is the only variable. It also discharges the
 caution P3 left for this phase — the mid ledger's `alloc`-rung measurement that
 first came back byte-identical because LTO dropped a rung nothing called. Here
 both allocators are provably reached: the counter moved in both arms, and
-rusty_alloc's region consumption moved from 0 to 132 KiB.
+rs_alloc's region consumption moved from 0 to 132 KiB.
 
 ### Where the 132 KiB goes, predicted before it was measured
 
@@ -1713,7 +1713,7 @@ architecture change, and it is the single cheapest improvement P4 found.
 ### The honest verdict on §5's "is the win real"
 
 The workload's true demand is **4.9 KB**. `esp-alloc` serves it from a 96 KiB
-heap that is already 20x the demand; `rusty_alloc` needs **192 KiB — 2x the
+heap that is already 20x the demand; `rs_alloc` needs **192 KiB — 2x the
 region and 37 % of the S3's entire 512 KiB of SRAM** — plus **+9.7 % of app
 flash**, to serve the same 4.9 KB. The reason is structural rather than
 wasteful: a segment is the allocation unit, and 64 KiB is the smallest segment
@@ -1989,7 +1989,7 @@ P1 of `docs/plans/small-metal.md`: introduce the primitive-memory seam and
 implement it twice — the existing platform path, and a fixed-region path —
 with nothing else changing.
 
-**What landed.** `crates/rusty_alloc/src/prim/fixed.rs`, plus a fifth arm in
+**What landed.** `crates/rs_alloc/src/prim/fixed.rs`, plus a fifth arm in
 `prim/mod.rs`'s backend selection. P0 found that a bare-metal RISC-V target
 matches none of `windows` / `unix` / `wasm32` / `miri`, so no `sys` module was
 named at all; the new arm is `all(not(miri), not(windows), not(unix),
@@ -2093,7 +2093,7 @@ toolchain file, build the core crate for it, **fix nothing**, and check the
 error list against the plan's four walls. Nothing shipped but the target line.
 
 **Method:** `rustup target add riscv32imac-unknown-none-elf --toolchain
-1.97.1`; `cargo build -p rusty_alloc --target riscv32imac-unknown-none-elf
+1.97.1`; `cargo build -p rs_alloc --target riscv32imac-unknown-none-elf
 --message-format=json`, errors counted from the JSON rather than the human
 output. Deterministic — a compile, not a measurement, so no pinning, no ABBA
 and no noise floor. Reproducible from the target line alone.
@@ -2147,7 +2147,7 @@ exist on 32-bit RISC-V … Counters are `AtomicU32` now, `Stats` still reports
 
 **D is a fifth wall the plan does not have, and it is the cheapest one.**
 All thirteen are environment parsing and human-readable diagnostics:
-`options.rs::ensure_init` reads `RUSTY_ALLOC_*` / `MIMALLOC_*` through
+`options.rs::ensure_init` reads `RS_ALLOC_*` / `MIMALLOC_*` through
 `std::env::var` with `to_uppercase` / `to_ascii_lowercase` / `format!`;
 `arena.rs:605` returns a `String` debug dump; `stats.rs::process_info`
 reports RSS, commit and page faults. **A firmware has no environment, no
@@ -2156,11 +2156,11 @@ so D costs less than its error count suggests, and it is deletion rather than
 an `alloc` dependency.
 
 **§1 of the plan is wrong on its load-bearing claim.**
-`crates/rusty_alloc/src/lib.rs` has **no `#![no_std]`** — the core is a std
+`crates/rs_alloc/src/lib.rs` has **no `#![no_std]`** — the core is a std
 crate, and its own module doc says so (*"A no_std profile returns post-v1"*).
 The plan's *"The core is `no_std`"* cites
-`crates/rusty_alloc_api/src/lib.rs:14`, which is the thin **API surface**, not
-the core. `rusty_alloc_ffi/src/lib.rs:9` asserts *"the core crate is no_std"*
+`crates/rs_alloc_api/src/lib.rs:14`, which is the thin **API surface**, not
+the core. `rs_alloc_ffi/src/lib.rs:9` asserts *"the core crate is no_std"*
 in a comment; that comment is false and should go with the P1 work. What IS
 true, and is better news than the claim it replaces: **the core crate has
 zero dependencies**, so nothing external can block the port.
@@ -2472,7 +2472,7 @@ behaviour; `align_storm` + `aligned_at_offsets` hammer exactly this and pass.
 clippy `-D warnings` clean; **Windows native 28 suites / 0 failures** (the
 `thread_local!` sentinel variant); `bench/churn.sh` 5/5 (640 threads — the
 probe aimed at exactly what a broken TLS slot would corrupt); **Miri whole
-`-p rusty_alloc` target clean** — 33 tests, 0 UB, `stress_mt` (411 s
+`-p rs_alloc` target clean** — 33 tests, 0 UB, `stress_mt` (411 s
 interpreted) and `rss_churn` (200 s) included; the `wasm-gate` self-test
 executed in a Node VM; real-program icount arms above. Counters keep work
 parity (the debug suites assert them). Housekeeping: `thread_identity`'s
@@ -2493,7 +2493,7 @@ the refactor risk — still true).
 `bench.sh` arguments, ra and mi arms side by side, exit-code classified with
 a timeout guard — the run-everything correctness companion to
 `run-suite.sh`'s four-benchmark timing gate, valid on a loaded box because it
-reads no clock. **19/19 configurations run to completion on rusty_alloc**
+reads no clock. **19/19 configurations run to completion on rs_alloc**
 (cfrac · espresso · barnes · larson · larson-sized · mstress · rptest ·
 alloc-test ×1/×8 · sh6bench ·sh8bench · xmalloc-test · cache-thrash ·
 cache-scratch · malloc-large · mleak ×2 · glibc-simple · glibc-thread, 8–16
@@ -2552,15 +2552,15 @@ the allocator is the only variable):
 |---|---:|---:|
 | glibc | 160,220,039 | 1.6835 |
 | mimalloc v2.4.5 | 95,170,830 | 1.0000 |
-| rusty_alloc 0.3.2 (pristine) | 107,943,033 | 1.1342 |
-| **rusty_alloc 0.4.0 (fixed)** | **107,943,063** | **1.1342** |
+| rs_alloc 0.3.2 (pristine) | 107,943,033 | 1.1342 |
+| **rs_alloc 0.4.0 (fixed)** | **107,943,063** | **1.1342** |
 
 **fixed / pristine = 1.00000** — thirty instructions in 108 million. That is the
 definitive answer to "did seven fixes cost anything": no, and it is a count, not
 an estimate.
 
 **A caveat this measurement adds, and it is not flattering.** On this
-allocation-CHURN microbenchmark rusty_alloc is **13.4% behind mimalloc** —
+allocation-CHURN microbenchmark rs_alloc is **13.4% behind mimalloc** —
 whereas the README's headline arms (lua/perl/sqlite under LD_PRELOAD) read
 0.99–1.01. Both are true and they do not contradict: real programs dilute
 allocator cost among everything else they do, while this workload is almost
@@ -2902,7 +2902,7 @@ FFAI's repro is the only thing that has reproduced this.
 ### Process failures
 
 1. **A caret requirement made this automatic.** FFAI had
-   `rusty_alloc = "0.3.0"`, which silently resolved to 0.3.1 on publish,
+   `rs_alloc = "0.3.0"`, which silently resolved to 0.3.1 on publish,
    mid-session, under an already-validated lockfile. They shipped a
    segfaulting default for several commits without touching a version string.
 2. **Nothing gated `collect(force)`.** Not one test called it, which is exactly
@@ -2918,7 +2918,7 @@ FFAI's repro is the only thing that has reproduced this.
 
 FFAI reported two things against 0.3.0. Both were real.
 
-**1. Stale M2 comments.** `rusty_alloc_api/src/lib.rs:129` said
+**1. Stale M2 comments.** `rs_alloc_api/src/lib.rs:129` said
 *"(M2: one global locked heap)"* and `heap.rs:3` said *"M2: ONE global heap
 behind a lock"* — describing an architecture removed in M4. Anyone reading
 either would conclude `free` serialises on a global lock. Corrected.
@@ -3038,7 +3038,7 @@ applies to memory: *no null arm, no result.*
 
 | probe | result |
 |---|---|
-| single thread, perl cycling | rusty_alloc **51.8** vs mimalloc 52.9 — we are BETTER |
+| single thread, perl cycling | rs_alloc **51.8** vs mimalloc 52.9 — we are BETTER |
 | thread sweep 1 -> 28 | RSS scales LINEARLY with threads for both; at 28, ours **122.8** vs **228.2 MiB** |
 | size sweep 32 KiB -> 4 MiB | −44% at every size |
 | alignment 0 / 32 / 64 / 4096 B | −44% at every alignment |
@@ -3061,7 +3061,7 @@ Nothing synthetic reproduced the gap. Untested, in order of suspicion:
    only a pointer.
 
 **Next step is not more guessing:** run FFAI's own `scaling.rs` with
-rusty_alloc as the arm. It already produced the 174-vs-26.3 number, so it
+rs_alloc as the arm. It already produced the 174-vs-26.3 number, so it
 measures per-thread retention under Diana's real behaviour — exactly what these
 probes failed to synthesise.
 
@@ -3078,7 +3078,7 @@ probes failed to synthesise.
 
 New probes, all reproducible: `bench/rss.sh` (null arm + pinned seed),
 `bench/rss-threads.{c,sh}`, `bench/rss-sizes.sh`,
-`crates/rusty_alloc/tests/rss_churn.rs`.
+`crates/rs_alloc/tests/rss_churn.rs`.
 
 ## P0 FIXED in 0.1.0-alpha.2 — use-after-free race (2026-08-06)
 
@@ -3097,7 +3097,7 @@ FREEING it has not yet pushed to the delayed list, so the owner cannot have
 drained it, so `used > 0` and no retire is possible. Every dangerous instant
 therefore has FREEING observably set.
 
-Verified: `cargo +nightly miri test -p rusty_alloc` (isolation ON, the whole
+Verified: `cargo +nightly miri test -p rs_alloc` (isolation ON, the whole
 target) exits 0 — `stress_mt::abandon_adopt_reuse_storm` included, which is the
 test that caught it.
 
@@ -3143,7 +3143,7 @@ reaches `segment_free` WITHOUT passing that gate. Not yet localised.
 Miri was never run against `stress_mt`. The audit added `corpus/miri-gate.sh`
 with the suite list `alloc_core spans heaps secure prim` — **the multi-threaded
 suite was not in it**, and the audit entry even recorded "Miri clean" on that
-basis. CI runs `cargo +nightly miri test -p rusty_alloc`, which runs
+basis. CI runs `cargo +nightly miri test -p rs_alloc`, which runs
 *everything*, and caught it on the first green-field run. The lesson is exact:
 **a Miri gate that enumerates suites will silently omit the one that matters;
 run the whole target.**
@@ -3152,9 +3152,9 @@ run the whole target.**
 
 - **`0.1.0-alpha.1` is published on crates.io with this defect.**
   Recommendation: **yank** (`cargo yank --version 0.1.0-alpha.1`) for both
-  `rusty_alloc` and `rusty_alloc-api`. Yanking blocks new dependents while
+  `rs_alloc` and `rs_alloc-api`. Yanking blocks new dependents while
   leaving existing builds working; it is reversible.
-- Reproduce: `cargo +nightly miri test -p rusty_alloc --test stress_mt`
+- Reproduce: `cargo +nightly miri test -p rs_alloc --test stress_mt`
   (isolation ON, i.e. no `-Zmiri-disable-isolation`).
 - Blast radius: multithreaded programs that abandon threads AND allocate huge
   blocks. Single-threaded use is unaffected.
@@ -3203,8 +3203,8 @@ memory safety should not hand the same block to two owners to save 0.4%.
 ### Carved out for release
 
 - **`publish = false`** on `_ffi`, `_override`, `_bench`, `_wasm` — harnesses,
-  fixtures and native artifacts, not libraries. Only `rusty_alloc` and
-  `rusty_alloc_api` go to crates.io.
+  fixtures and native artifacts, not libraries. Only `rs_alloc` and
+  `rs_alloc_api` go to crates.io.
 - **LICENSE added** (MIT), naming the dev-only vendored trees explicitly:
   `oracle/mimalloc` and `corpus/mimalloc-bench` are outside every published
   package directory and never ship.
@@ -3234,7 +3234,7 @@ a whole statistic had been silently dead across two consecutive runs.)
 
 | arm | median ratio |
 |---|---:|
-| **null (rusty_alloc vs ITSELF)** | **1.0117** |
+| **null (rs_alloc vs ITSELF)** | **1.0117** |
 | perl, ra vs mi | 1.0009 |
 | sqlite, ra vs mi | 1.0091 |
 
@@ -3247,10 +3247,10 @@ says the question cannot be answered on this machine.
 
 ### Publish order
 
-`cargo package -p rusty_alloc` succeeds (32 files, 312.6 KiB — no oracle, no
-corpus, no target). `rusty_alloc_api` fails with *"no matching package named
-`rusty_alloc`"* until the core is actually on crates.io — expected, not a
-defect. **Publish `rusty_alloc` first, then `rusty_alloc_api`.**
+`cargo package -p rs_alloc` succeeds (32 files, 312.6 KiB — no oracle, no
+corpus, no target). `rs_alloc_api` fails with *"no matching package named
+`rs_alloc`"* until the core is actually on crates.io — expected, not a
+defect. **Publish `rs_alloc` first, then `rs_alloc_api`.**
 
 ## M16 — the prologue is GONE (fourth attempt) (2026-08-06)
 
@@ -3586,7 +3586,7 @@ allocator needs no C toolchain, no emscripten, and targets
 
 ### What was built
 
-`crates/rusty_alloc/src/prim/wasm.rs` — one linear memory that only grows.
+`crates/rs_alloc/src/prim/wasm.rs` — one linear memory that only grows.
 Every consequence is a genuine semantic difference, documented in the module:
 
 - **`free` is a no-op.** Linear memory cannot shrink, so nothing returns to the
@@ -3628,7 +3628,7 @@ skipping entirely is strictly better.
 ### How it is gated
 
 `cargo test` cannot execute `wasm32-unknown-unknown`, so proof of EXECUTION
-comes from `crates/rusty_alloc_wasm` — a cdylib exporting `ra_selftest` —
+comes from `crates/rs_alloc_wasm` — a cdylib exporting `ra_selftest` —
 instantiated under Node by `bench/wasm-selftest.mjs`, driven by
 `corpus/wasm-gate.ps1`. Ten checks with distinct failure codes: cross-bin
 patterns verified only after ALL allocations (so overlapping live blocks are
@@ -3779,7 +3779,7 @@ Which led to the finding that matters more than the brick. Upstream:
 ```
 
 Our counters were unconditional. So every ratio this campaign has published
-measured a **counters-on rusty_alloc against a counters-off mimalloc**. The
+measured a **counters-on rs_alloc against a counters-off mimalloc**. The
 change is therefore not only an optimisation, it is a correction to the
 comparison: hot-path counters now live behind `#[cfg(debug_assertions)]`,
 exactly upstream's rule, keyed off debug rather than a new feature flag so
@@ -3891,7 +3891,7 @@ on redis**, and this session's sweep exposed it. Measured, 8 startups per arm:
 |---|---:|---:|
 | none | 8 | 0 |
 | **mimalloc** | **0** | **8** |
-| rusty_alloc | 2 | 6 |
+| rs_alloc | 2 | 6 |
 
 Cause: `redis-server` here is built against jemalloc (`mem_allocator:jemalloc-5.3.0`,
 linked to `libjemalloc.so.2`) and reaches allocator symbols directly, so
@@ -3913,7 +3913,7 @@ With `__tls_get_addr` gone from the top, the per-function profile finally
 allowed the decisive comparison — **our allocator against mimalloc's, function
 by function, on the deterministic perl workload**:
 
-| | mimalloc | rusty_alloc (before these bricks) |
+| | mimalloc | rs_alloc (before these bricks) |
 |---|---:|---:|
 | malloc side | 9.7 M | ~11.4 M (**already at parity**) |
 | free side | **15.0 M** | **~41 M (2.7x)** |
@@ -4095,7 +4095,7 @@ helps. Instruction count answers that today.
 
 **What is still owed, and it is the same debt as M9:** a pinned session on a
 QUIET machine (no IDE, no browser) at N >= 31 to convert "removes work" into a
-standing speed number. Until that exists, rusty_alloc claims no speed ratio.
+standing speed number. Until that exists, rs_alloc claims no speed ratio.
 
 ## M9 — WHY we lose on small-object churn: the mechanism, named and fixed
 ## (2026-08-05)
@@ -4185,7 +4185,7 @@ PAIR; a clean single-test run is evidence of interaction, not of health.**
 `--all-features` 10/10 + 8/8; default 8/8; secure 12/12. Linux 21 suites/0.
 clippy `-D warnings` + fmt clean.
 
-**REAL-WORLD SWEEP — 10 open-source programs on rusty_alloc via LD_PRELOAD**
+**REAL-WORLD SWEEP — 10 open-source programs on rs_alloc via LD_PRELOAD**
 (`corpus/realworld.sh`, `corpus/realworld-medians.sh`): jq, sqlite3, python3,
 git, xz, zstd, lua5.4, perl, ImageMagick, redis-server (+redis-benchmark).
 - **Correctness: 10/10 ran, and every deterministic workload produced a
@@ -4299,14 +4299,14 @@ chunk pools, used+dirty bitmaps, exclusive arenas, `manage_os_memory`,
 abandonment. Rust `Heap` type (delete-on-drop / destroy-on-drop).
 
 **M7 landed:** the full 38-slot option table (ABI index-compatible,
-`MIMALLOC_*`/`RUSTY_ALLOC_*` env parsing), registered hooks
+`MIMALLOC_*`/`RS_ALLOC_*` env parsing), registered hooks
 (output/error/deferred-free — the heartbeat fires it), stats
 (per-heap merged-on-read across the heap registry, process/thread prints,
 `mi_process_info` via GetProcessTimes+K32/getrusage+statm), realpath/dupenv/
 wcsdup/mbsdup, the C++ `mi_new` family (documented divergence: no
 `std::get_new_handler`), **the override crate** (unix-only exports: malloc
 family + posix + Itanium-mangled C++ operator new/delete incl. sized+aligned),
-`include/rusty_mimalloc.h`, and Tier-A runner scripts.
+`include/rs_mimalloc.h`, and Tier-A runner scripts.
 
 **THE GATE THAT MATTERS — real C programs on our allocator via LD_PRELOAD**
 (WSL2, /usr/bin/time, arm-interleaved, 2 runs/arm):
@@ -4532,7 +4532,7 @@ OS-namespaced `oracle/out/{win,linux}` (scripts + docs updated).
 
 **Gates green:** core 7/7 + lib 5/5 on Windows AND Linux · G1 replay CLEAN on a
 1M-op synthetic trace (alignment/usable/zero/canary/overlap) on both arms ·
-G2 PASS both OSes · **selfhost 5/5 both OSes** (rusty_alloc as the test
+G2 PASS both OSes · **selfhost 5/5 both OSes** (rs_alloc as the test
 binary's real `#[global_allocator]`: HashMap/BTreeMap churn, Vec grow/shrink,
 cross-thread frees, 40 MiB boxes) · **miri clean over the whole core**
 (segments, mask trick via `with_addr`, free lists) · clippy `-D warnings` +
@@ -4591,7 +4591,7 @@ the purge accounting must carry `needs_recommit` per range.
 CI (fmt/clippy/check/test win+linux, cross-target, miri, oracle build), WSL2 doc.
 
 **Gates:** 4/4 tests; clippy/fmt clean; **first differential gate passed** — oracle
-`mimalloc.dll` and `rusty_alloc_ffi.dll` loaded in one process both report
+`mimalloc.dll` and `rs_alloc_ffi.dll` loaded in one process both report
 `mi_version() == 20405`.
 
 **Environment note:** WSL2 Ubuntu installed 2026-08-05 (24 cores). mimalloc-bench

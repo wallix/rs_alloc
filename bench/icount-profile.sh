@@ -7,7 +7,7 @@
 # Usage: icount-profile.sh <ra|mi|sys> [top-N]
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 arm="${1:-ra}"; top="${2:-18}"
 pre=""; case "$arm" in ra) pre="$RA";; mi) pre="$MI";; esac
@@ -30,6 +30,6 @@ callgrind_annotate --threshold=95 "$out" 2>/dev/null \
   | head -n "$((top + 4))" \
   | awk '{
       line=$0
-      if (line ~ /rusty_alloc|mimalloc|malloc|free|_mi_|alloc/) printf "* %s\n", line
+      if (line ~ /rs_alloc|mimalloc|malloc|free|_mi_|alloc/) printf "* %s\n", line
       else print line
     }'

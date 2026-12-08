@@ -8,7 +8,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rusty_alloc::alloc;
+use rs_alloc::alloc;
 
 const MAX_BLOCKS: usize = 96;
 const MAX_THREADS: usize = 4;

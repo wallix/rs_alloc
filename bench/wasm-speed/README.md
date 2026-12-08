@@ -1,4 +1,4 @@
-# wasm-speed — rusty_alloc vs the Rust default allocator, inside a real VM
+# wasm-speed — rs_alloc vs the Rust default allocator, inside a real VM
 
 Size was measured twice before anyone asked the other half: **do the extra bytes
 buy anything?** (`docs/plans/wasm-size.md` §8.)

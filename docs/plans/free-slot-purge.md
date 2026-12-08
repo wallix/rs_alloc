@@ -63,8 +63,8 @@ pinned under reuse too. Reuse wins only by touching one slot per class.
 ## Real-world gate
 
 rusty_WRT keeps the churning behaviour behind `--cfg netlink_no_lend`
-(byte-identical binary without it). Build against a rusty_alloc commit with
-`[patch.crates-io]` pointing `rusty_alloc` and `rusty_alloc-api` at the
+(byte-identical binary without it). Build against a rs_alloc commit with
+`[patch.crates-io]` pointing `rs_alloc` and `rs_alloc-api` at the
 extracted source, then
 
     RUSTFLAGS="--cfg netlink_no_lend -C relocation-model=static" \

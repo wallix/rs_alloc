@@ -1,4 +1,4 @@
-# Adopting rusty_alloc in a firmware: three sharp edges
+# Adopting rs_alloc in a firmware: three sharp edges
 
 **Status: ALL FOUR IMPLEMENTED 2026-09-08** — see §Resolution at the end. Two
 of the proposals were changed on implementation, both because the proposed form
@@ -74,7 +74,7 @@ compile time rather than discovering it on silicon. The consumer wants to
 write:
 
 ```rust
-const _: () = assert!(N >= rusty_alloc::prim::fixed::MIN_REGION);
+const _: () = assert!(N >= rs_alloc::prim::fixed::MIN_REGION);
 ```
 
 and today cannot, because the relationship is spread across two modules and
@@ -140,7 +140,7 @@ first failed CAS is proof of reentrancy, so:
     // Nothing else can hold this: there is no second thread. A contended
     // acquire means this call re-entered from an interrupt handler that
     // allocated while the main context was inside the allocator.
-    panic!("rusty_alloc: allocator re-entered, almost certainly from an \
+    panic!("rs_alloc: allocator re-entered, almost certainly from an \
             interrupt handler that allocates. The fixed backend's lock is \
             not reentrant; do not allocate in an ISR.");
 }

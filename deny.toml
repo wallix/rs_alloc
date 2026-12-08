@@ -40,7 +40,7 @@ confidence-threshold = 0.93
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# Path-only deps in publish=false fixture crates (rusty_alloc-wasm -> the
+# Path-only deps in publish=false fixture crates (rs_alloc-wasm -> the
 # core) carry no version; that is not a registry wildcard.
 allow-wildcard-paths = true
 # The reason this allocator exists: no C in the dependency tree. A *-sys

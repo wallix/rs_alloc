@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-rusty_alloc-api = { path = "../../crates/rusty_alloc_api" }
+rs_alloc-api = { path = "../../crates/rs_alloc_api" }
 
 [profile.release]
 opt-level = 3

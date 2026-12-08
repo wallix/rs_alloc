@@ -1,6 +1,6 @@
-# rusty_alloc threat model
+# rs_alloc threat model
 
-**Scope**: the published crates `rusty_alloc` (core) and `rusty_alloc-api`
+**Scope**: the published crates `rs_alloc` (core) and `rs_alloc-api`
 (safe surface), as consumed via `#[global_allocator]`, the `mi_*` C ABI, or
 `LD_PRELOAD` interposition.
 **Written**: 2026-08-19 · **Revisit**: after any change to the cross-thread
@@ -56,7 +56,7 @@ least every 12 months (next: 2027-08-19 or earlier per the audit cadence in
 | Threat | Instance here | Mitigation / status |
 |---|---|---|
 | **S**poofing | A recycled thread id impersonating a dead owner | Dying threads abandon segments (id → 0) before the TCB can be recycled; TLS storage is the thread's own block (`.tdata` image), so a recycled TCB cannot inherit a live heap pointer |
-| **T**ampering | T1: `free()` on a forged/foreign pointer — `page_of` trusts `slice_offset` read from the pointer's own 32 MiB window (upstream mimalloc parity) | Partial: `secure` feature encrypts free-list links (corruption detected on decode) and adds guard pages; double frees abort on both local and remote paths — the remote arm refuses a block that is already the `xthread_free` head at push time, and the owner's collect walk is bounded by `used`, so an interleaved remote double free (whose chain is cyclic) aborts on the first collect instead of hanging; until 2026-09-16 the remote check sat AFTER that walk and was unreachable for exactly that input (OH-rusty_alloc-11); full pointer validation (segment-map membership on the free path) is a residual risk — R-001, and the reason `secure` exists for hostile-input services |
+| **T**ampering | T1: `free()` on a forged/foreign pointer — `page_of` trusts `slice_offset` read from the pointer's own 32 MiB window (upstream mimalloc parity) | Partial: `secure` feature encrypts free-list links (corruption detected on decode) and adds guard pages; double frees abort on both local and remote paths — the remote arm refuses a block that is already the `xthread_free` head at push time, and the owner's collect walk is bounded by `used`, so an interleaved remote double free (whose chain is cyclic) aborts on the first collect instead of hanging; until 2026-09-16 the remote check sat AFTER that walk and was unreachable for exactly that input (OH-rs_alloc-11); full pointer validation (segment-map membership on the free path) is a residual risk — R-001, and the reason `secure` exists for hostile-input services |
 | | T2: free-list poisoning via a caller write primitive — the classic heap-exploitation move, where an overwritten link makes the next allocation return an attacker-chosen address and every write through it an arbitrary write | `secure`: per-page keyed link encoding, plus a decode check requiring the link to be block-aligned AND inside the SAME segment as the block carrying it (`page::link_is_plausible`), aborting silently rather than following it. The segment bound is what constrains a DELIBERATE attacker — alignment alone filters accidents, since every address worth steering an allocator at is already pointer-aligned. Both arms are adversarially tested (`tests/corruption.rs` poisons a real free list and asserts SIGABRT, not SIGSEGV) and fuzzed (`fuzz_targets/corruption.rs`). **The default build performs neither the encoding nor the check** — upstream parity, and the reason enabling `secure` is a security decision rather than a performance one |
 | **R**epudiation | (not applicable — no authentication or audit domain of its own) | N/A |
 | **I**nformation disclosure | Recycled blocks leaking prior contents through the zero guarantee | `free_is_zero` is conservatively cleared on purge/reuse; the zalloc invariant is G1-gated on 1M-op traces; the Darwin decommit contract violation that could have stale-exposed pages was found and fixed in 0.4.0 |
@@ -240,8 +240,8 @@ intra-page links, which encoding was never built to prevent.
 
 Tracked with owners and review dates in the audit plan files:
 [workspace](plans/use-protection-please.md) ·
-[core](../crates/rusty_alloc/docs/plans/use-protection-please.md) ·
-[api](../crates/rusty_alloc_api/docs/plans/use-protection-please.md).
+[core](../crates/rs_alloc/docs/plans/use-protection-please.md) ·
+[api](../crates/rs_alloc_api/docs/plans/use-protection-please.md).
 Headlines: R-001 foreign-pointer trust in `free` (upstream parity, `secure`
 mitigates), R-002 bespoke ChaCha8 for hardening randomness (vetted against RFC
 8439 vectors as of 2026-08-19 — see H-34), R-003 OOM abort in heap creation,

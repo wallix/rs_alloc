@@ -10,7 +10,7 @@ machine instruction behind it is a barrier** — one `exp` per element keeps a
 loop scalar while eight lanes idle, and the fix is to replace it with arithmetic
 the machine actually has.
 
-rusty_alloc has no transcendentals. It has the same *shape* of problem in
+rs_alloc has no transcendentals. It has the same *shape* of problem in
 integer division:
 
 |                       | transcendental in a kernel                       | integer `div` in the allocator                                                                                                                                          |
@@ -32,7 +32,7 @@ string literals excluded).
 |  class | sites                                                                                                                                                | verdict                                                                            |
 | -----: | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | **57** | divisor is a compile-time power of two (`SEGMENT_SIZE`, `SEGMENT_SLICE_SIZE`, `INTPTR_SIZE`, `64`, `8`…)                                             | **already a shift. Do not touch.** This is the skill's `sqrt`/`min`/`max` column.  |
-| **27** | real division on a cold path — `stats.rs` formatting, `rusty_alloc_bench`, `rusty_alloc_wasm`, tests, `visit_segment_blocks`, `arena.rs` MiB display | **leave.** Diagnostics and harnesses; a `div` there costs nothing anyone measures. |
+| **27** | real division on a cold path — `stats.rs` formatting, `rs_alloc_bench`, `rs_alloc_wasm`, tests, `visit_segment_blocks`, `arena.rs` MiB display | **leave.** Diagnostics and harnesses; a `div` there costs nothing anyone measures. |
 |  **7** | real division on a path the allocator actually runs — **5 distinct issues**, D4 being three lines of one function                                    | **the whole opportunity, listed below.**                                           |
 |      1 | a `/` inside a format string (the scanner counts it twice)                                                                                           | —                                                                                  |
 
@@ -166,7 +166,7 @@ five headline targets. Both readings are recorded; the disassembly wins.
 
 ### The measurement that reframed it
 
-`objdump` over the shipped `librusty_alloc_override.so`: **78 divide
+`objdump` over the shipped `librs_alloc_override.so`: **78 divide
 instructions**, attributed to their enclosing symbol.
 
 | symbol                                                                                                                                                 | divides | what it is                                                                      |
@@ -429,7 +429,7 @@ refutations from real numbers, and three of them were measuring nothing.
 
 ### One thing this campaign found but did not cause
 
-`cargo test -p rusty_alloc --features debug_checks` fails
+`cargo test -p rs_alloc --features debug_checks` fails
 `foreign_pointer_is_rejected_in_debug_builds` (foreign_free.rs:89). The child
 process dies — so `free` does reject the foreign pointer — but it dies with
 **empty output**, meaning a hard crash rather than the named assertion the test
@@ -541,7 +541,7 @@ divisions inside `bins::div_by_block_size` (`n/3`, `n/5`, `n/7` — the
 Everything else in the 21: `os.rs:103`'s `% alignment` is inside a
 `debug_assert_eq!`, `page.rs:1160` is `#[test]`, `heap.rs:1682` and `:1699`
 divide by `INTPTR_SIZE` (8, a shift), `arena.rs:442` by `1024 * 1024` (a
-shift), and the `rusty_alloc_bench` float divisions are one per printed
+shift), and the `rs_alloc_bench` float divisions are one per printed
 benchmark line. Those are genuinely nothing — but that is now a statement
 about each one, not about a scan that could not see past `div`.
 
@@ -665,8 +665,8 @@ each time the remaining work was larger than the summary claimed.
 
 ## Round four — the benchmark harness, and measuring the floor
 
-Round three declined the 13 `f64` divisions in `rusty_alloc_bench` /
-`rusty_alloc_wasm` on the grounds that re-associating them "perturbs reported
+Round three declined the 13 `f64` divisions in `rs_alloc_bench` /
+`rs_alloc_wasm` on the grounds that re-associating them "perturbs reported
 figures in the last ulp". **That objection does not survive arithmetic.** A
 last-ulp change in `f64` is a relative change of ~1e-16, on figures printed to
 two decimals. It cannot alter a single character of output. The real reason
@@ -866,13 +866,13 @@ up one substantial gap, one false claim, and several stale rows. The gap is the
 interesting one, and it is structural rather than a missed line:
 
 > **Every "zero divisions" claim above was measured on the Linux `.so`.**
-> `crates/rusty_alloc/src/prim/windows.rs` is not compiled into that object, so
+> `crates/rs_alloc/src/prim/windows.rs` is not compiled into that object, so
 > no scan in five rounds ever read it.
 
 ### D23 — the Windows OS-allocation path
 
 Emitting assembly for the `x86_64-pc-windows-msvc` target
-(`cargo rustc -p rusty_alloc --target ... -- --emit=asm`, which needs no
+(`cargo rustc -p rs_alloc --target ... -- --emit=asm`, which needs no
 disassembler and works on any host) found **10 integer division instructions**
 where the Linux object has zero. Attributed:
 
@@ -901,7 +901,7 @@ gives `q == 0`, which fails the test and correctly selects the u128 fallback.
 **Result: 10 -> 3 integer divisions in the Windows build.** `prim::alloc` goes
 **4 -> 0**. The three that remain are `clock_now`'s single once-per-process
 `1e9 / freq` (the frequency is only known at runtime), the same one inlined
-into `reseed`, and `process_info`'s display conversion. `rusty_alloc-ffi`'s
+into `reseed`, and `process_info`'s display conversion. `rs_alloc-ffi`'s
 Windows build was scanned too: **0**.
 
 Linux is untouched — `windows.rs` does not compile there — and measured so:
@@ -970,9 +970,9 @@ now runs them on `v*` tags.
 
 | artifact | integer div | float div | soft-div libcalls |
 | -------- | ----------: | --------: | ----------------: |
-| `librusty_alloc_override.so` (Linux) | **0** | **0** | **0** |
-| `rusty_alloc` (Windows target) | **3** | 0 | 0 |
-| `rusty_alloc-ffi` (Windows target) | **0** | 0 | 0 |
+| `librs_alloc_override.so` (Linux) | **0** | **0** | **0** |
+| `rs_alloc` (Windows target) | **3** | 0 | 0 |
+| `rs_alloc-ffi` (Windows target) | **0** | 0 | 0 |
 | `rabench` (Linux) | 0 in bench symbols | 9 | 0 |
 
 Every remaining entry is one division per quantity that must be computed, on a
@@ -1027,7 +1027,7 @@ genuinely has no `process_info` to divide in.
 | x86_64-apple-darwin | **0** |
 | aarch64-apple-darwin | **0** |
 | wasm32-unknown-unknown | **0** |
-| `rusty_alloc-wasm` crate on wasm32 | **0** |
+| `rs_alloc-wasm` crate on wasm32 | **0** |
 
 Nothing to fix. Unlike Windows, the Unix `prim` backend never had the
 `is_multiple_of`-on-a-runtime-alignment shape that D23 removed — that was
@@ -1052,13 +1052,13 @@ division mnemonics above are diagnostic on their own.
 
 | artifact | integer div | float div | soft-div libcall |
 | -------- | ----------: | --------: | ---------------: |
-| `librusty_alloc_override.so` (Linux x86-64) | **0** | **0** | **0** |
-| `rusty_alloc` (Windows x86-64) | 3 | 0 | 0 |
-| `rusty_alloc-ffi` (Windows x86-64) | **0** | 0 | 0 |
-| `rusty_alloc` (macOS x86-64) | **0** | **0** | **0** |
-| `rusty_alloc` (macOS aarch64) | **0** | **0** | **0** |
-| `rusty_alloc` (wasm32) | **0** | **0** | **0** |
-| `rusty_alloc-wasm` (wasm32) | **0** | **0** | **0** |
+| `librs_alloc_override.so` (Linux x86-64) | **0** | **0** | **0** |
+| `rs_alloc` (Windows x86-64) | 3 | 0 | 0 |
+| `rs_alloc-ffi` (Windows x86-64) | **0** | 0 | 0 |
+| `rs_alloc` (macOS x86-64) | **0** | **0** | **0** |
+| `rs_alloc` (macOS aarch64) | **0** | **0** | **0** |
+| `rs_alloc` (wasm32) | **0** | **0** | **0** |
+| `rs_alloc-wasm` (wasm32) | **0** | **0** | **0** |
 | `rabench` (Linux) | 0 in bench symbols | 9 | 0 |
 
 Windows' three are one once-per-process `1e9 / freq`, that same one inlined

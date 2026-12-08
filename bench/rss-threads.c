@@ -3,7 +3,7 @@
  * FFAI's scaling.rs found the mechanism: a per-thread heap retains freed pages,
  * and with 4 workers + 24 candle threads that retention is multiplied 28 ways
  * (they measured 174 MiB steady against 26.3 MiB live). A single-threaded
- * benchmark cannot show this at all, which is why bench/rss.sh saw rusty_alloc
+ * benchmark cannot show this at all, which is why bench/rss.sh saw rs_alloc
  * at or below mimalloc while FFAI saw +17.9%.
  *
  * This holds N LONG-LIVED concurrent threads, each cycling a working set, then

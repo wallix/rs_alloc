@@ -3,7 +3,7 @@
 //! re-reserved — the `GlobalAlloc::realloc` arm for alignments above two
 //! words. Argument: step count.
 #[global_allocator]
-static A: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static A: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 #[derive(Clone, Copy)]
 #[repr(align(64))]

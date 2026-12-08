@@ -18,7 +18,7 @@
 # conclusion is "below measurement resolution", not "we are faster".
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 N="${N:-31}"
 CPU="${CPU:-2}"
@@ -77,7 +77,7 @@ compare() {
 }
 
 echo "METHOD: pinned CPU $CPU, CPU-time (user+sys), ABBA-interleaved, N=$N, median AND min"
-echo "        A = rusty_alloc unless stated; B = the comparison arm"
+echo "        A = rs_alloc unless stated; B = the comparison arm"
 [ -z "$PIN" ] && echo "WARNING: taskset unavailable — NOT pinned, treat every number as suspect"
 echo
 
@@ -87,10 +87,10 @@ echo
 PERL=(perl -e 'my %h; for my $r (1..6) { for my $i (1..150000) { $h{"key$r-$i"} = [ $i, "v$i" ]; } } my $s=0; while (my ($k,$v)=each %h) { $s += $v->[0] } print "$s\n";')
 SQLITE=(sqlite3 :memory: "create table t(a,b); insert into t select value, randomblob(64) from generate_series(1,900000); select count(*) from t;")
 
-echo "=== NULL ARM (rusty_alloc vs ITSELF) — this is the noise floor"
+echo "=== NULL ARM (rs_alloc vs ITSELF) — this is the noise floor"
 compare "null:perl" "$RA" "$RA" "${PERL[@]}"
 echo
-echo "=== rusty_alloc vs mimalloc"
+echo "=== rs_alloc vs mimalloc"
 compare "perl   ra/mi" "$RA" "$MI" "${PERL[@]}"
 compare "sqlite ra/mi" "$RA" "$MI" "${SQLITE[@]}"
 echo

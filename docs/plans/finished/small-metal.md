@@ -1,15 +1,15 @@
-# small-metal — rusty_alloc on a microcontroller, and whether it should be
+# small-metal — rs_alloc on a microcontroller, and whether it should be
 
 **Source:** the Janus device programme (`coding/janus`), which ships firmware
 for Espressif chips and today declares `esp-alloc` on bare metal and the
 ESP-IDF heap on the ESP-IDF track. Janus's own plan carries this as an
-unfiled decision item: *"`rusty_alloc` on Xtensa / bare-metal RISC-V —
+unfiled decision item: *"`rs_alloc` on Xtensa / bare-metal RISC-V —
 firmware binaries switch allocators; no library changes."* Written
 2026-09-06 against `main`.
 
 **Status: P0–P4 EXECUTED 2026-09-07 (+P4b/P4c/P4d, §2.9–§2.15: 192 KiB -> 68 KiB, 2.1-3.7x faster than esp-alloc, two reclamation defects fixed, and the six production blockers closed). It is a PORT, not a second allocator; it
 BUILDS for a chip; and it RUNS on one** — the kill test passes on a Seeed XIAO
-ESP32-S3 Sense with `rusty_alloc` as the global allocator. The cost is now
+ESP32-S3 Sense with `rs_alloc` as the global allocator. The cost is now
 measured rather than suspected, and it is not flattering: **2x the region and
 +9.7 % of app flash** for a workload whose true demand is 4.9 KB (§2.8). The plan stands, with the corrections folded in
 below. The plan is arranged so the cheapest disqualifying answer comes first,
@@ -45,7 +45,7 @@ allocator, and the price is §2.8.
 
 ## 0. Why anyone wants this
 
-The house rule is that every deliverable declares `rusty_alloc` as its global
+The house rule is that every deliverable declares `rs_alloc` as its global
 allocator, through a one-crate seam, never from a library. A firmware **is**
 a deliverable. So the rule already points here, and the only reason the
 portfolio's devices do not follow it is that nobody has tried.
@@ -65,12 +65,12 @@ built for machines with virtual memory. That tension is the whole plan.
 ## 1. What is already true (verified against source)
 
 **~~The core is `no_std`.~~ CORRECTED BY P0 — it is not.**
-`crates/rusty_alloc/src/lib.rs` carries **no `#![no_std]`**, and its own
+`crates/rs_alloc/src/lib.rs` carries **no `#![no_std]`**, and its own
 module doc says so outright: *"A no_std profile returns post-v1 with the
 nightly `#[thread_local]` or a platform TLS shim."* The
 `#![cfg_attr(not(test), no_std)]` this plan cited is in
-`crates/rusty_alloc_api/src/lib.rs:14` — the thin **API surface**, not the
-core that holds the code. `rusty_alloc_ffi/src/lib.rs:9` asserted *"the core
+`crates/rs_alloc_api/src/lib.rs:14` — the thin **API surface**, not the
+core that holds the code. `rs_alloc_ffi/src/lib.rs:9` asserted *"the core
 crate is no_std"* in a comment, and that comment was false.
 
 So the starting position was a **std-first allocator**, and this section
@@ -79,14 +79,14 @@ replaces: **the core crate has zero dependencies**, so nothing external could
 block the port and every error was ours to fix.
 
 > **P3 (2026-09-07): the claim is TRUE NOW, and the comment has been
-> corrected to say what is actually the case.** `rusty_alloc` has a default-on
+> corrected to say what is actually the case.** `rs_alloc` has a default-on
 > `std` feature; `--no-default-features` is `#![no_std]` and selects the
 > single-heap profile. The zero-dependency property survives on every target
 > the crate ships to today — the one dependency P3 added
 > (`portable-atomic`) is gated to targets without a 64-bit atomic, which is
 > none of them.
 
-**There is precedent for a target without an OS.** `rusty_alloc-wasm` and
+**There is precedent for a target without an OS.** `rs_alloc-wasm` and
 the arena's wasm path already deal with a world where memory only grows and
 there is no `munmap`. A chip is a harsher version of the same shape, and the
 wasm work is the closest thing to a map.
@@ -108,8 +108,8 @@ file that establishes it.
 
 ### 2.1 Segment geometry — the wall
 
-`crates/rusty_alloc/src/alloc.rs:115`: *"`free` masks the pointer to a 32 MiB
-segment base and reads `slice_offset`"*. `crates/rusty_alloc/src/arena.rs:18`:
+`crates/rs_alloc/src/alloc.rs:115`: *"`free` masks the pointer to a 32 MiB
+segment base and reads `slice_offset`"*. `crates/rs_alloc/src/arena.rs:18`:
 `MAX_CHUNKS = 1024 // 32 GiB per arena at 32 MiB chunks`.
 
 The free fast path is O(1) because it can find a block's metadata by masking
@@ -162,7 +162,7 @@ wearing the same name, which is worse.
 
 ### 2.2 Sixty-four-bit atomics — a hard, cheap blocker
 
-`crates/rusty_alloc/src/*.rs` constructs `AtomicU64` in four places and
+`crates/rs_alloc/src/*.rs` constructs `AtomicU64` in four places and
 imports it in five. Neither 32-bit RISC-V (ESP32-C3, C6) nor Xtensa
 (ESP32-S3) has a 64-bit atomic. This is not theoretical: the Janus facade hit
 exactly this on 2026-09-06 and the compiler's message was
@@ -214,7 +214,7 @@ statistics path, and that is a reading job, not a design job.
 
 ### 2.3 Thread-local storage — needs a seam, not a fix
 
-`crates/rusty_alloc/src/init.rs` gives every thread a lazily-created heap
+`crates/rs_alloc/src/init.rs` gives every thread a lazily-created heap
 reached through a const-init `thread_local!` cell, and discusses choosing the
 initial-exec TLS model over general-dynamic. A bare-metal firmware has no
 `std::thread_local!` and, on the executors Janus runs, one thread that
@@ -245,7 +245,7 @@ should make the fast path shorter, not longer.
 
 ### 2.4 Where memory comes from — a seam that does not exist yet
 
-`crates/rusty_alloc/src/arena.rs` speaks in OS pages and reserves through the
+`crates/rs_alloc/src/arena.rs` speaks in OS pages and reserves through the
 platform. A chip has no OS: it has a region the linker gave it, and on the
 S3 a second region behind a cache that must be initialised first.
 
@@ -265,7 +265,7 @@ is the nearest existing case and should be read first.
 **13 errors**, in `options.rs` (7), `stats.rs` (3), `arena.rs` (2) and
 `init.rs` (1), and none of them is an allocator problem:
 
-- `options.rs::ensure_init` reads `RUSTY_ALLOC_*` / `MIMALLOC_*` through
+- `options.rs::ensure_init` reads `RS_ALLOC_*` / `MIMALLOC_*` through
   `std::env::var`, with `to_uppercase`, `to_ascii_lowercase` and `format!`;
 - `arena.rs:605` returns a `String` debug dump of arena state;
 - `stats.rs::process_info` reports RSS, commit and page faults.
@@ -356,7 +356,7 @@ The kill test passes. This is the price, from the board — the same workload
 under both allocators, one binary source, the peak measured by a `GlobalAlloc`
 wrapper present in BOTH arms:
 
-| | esp-alloc | rusty_alloc |
+| | esp-alloc | rs_alloc |
 |---|---:|---:|
 | **workload PEAK live bytes** | **4,914** | **4,914** |
 | region given | 96 KiB | 192 KiB |
@@ -386,7 +386,7 @@ of SRAM, for a workload needing 4.9 KB. See §5.
 §2.8 said *what* the 192 KiB is. It did not say what drives it, and the
 difference decides whether this is an optimisation backlog or an architectural
 floor. So the region was decomposed on the board rather than argued about: arm B
-now also prints rusty_alloc's own always-on counters and a per-bin census of
+now also prints rs_alloc's own always-on counters and a per-bin census of
 every request the workload makes.
 
 ```
@@ -459,7 +459,7 @@ And the region closes to the byte:
 
 **What is NOT on this list, and why that is the answer.** esp-alloc is a
 linked-list heap: its floor is *bytes live + per-allocation headers*, about
-5.4 KiB here. rusty_alloc is a size-class page allocator: its floor is *bins
+5.4 KiB here. rs_alloc is a size-class page allocator: its floor is *bins
 touched x slice size*, 106 KiB here, **whatever the workload's byte demand**.
 Those are different functions, not the same function tuned differently. Lever 1
 is a genuine 31 % win and lever 2 a real geometric one, but closing a 20x gap is
@@ -467,7 +467,7 @@ not what they do — after both, the residue is the architecture, and the
 architecture is buying page-local O(1) free lists and lock-free cross-thread
 frees that a 4.9 KB single-threaded workload never spends.
 
-The corollary is the useful one: **rusty_alloc's page cost is roughly FIXED for
+The corollary is the useful one: **rs_alloc's page cost is roughly FIXED for
 a given bin profile.** The same 13 slices serve 5 KB or 500 KB. The crossover is
 where live bytes approach `bins x slice`; below it esp-alloc wins by
 construction, above it the page allocator starts earning its keep. §0's reason
@@ -546,7 +546,7 @@ at 4.
 **Where this leaves the comparison.** 68 KiB is now *below* the 96 KiB the
 esp-alloc arm is configured with — but that is the example's chosen number, not
 esp-alloc's floor, and the honest comparison in §2.9 is unchanged: esp-alloc's
-floor is bytes-live-plus-headers (~5.4 KiB here) and rusty_alloc's is
+floor is bytes-live-plus-headers (~5.4 KiB here) and rs_alloc's is
 bins x slice. Levers 1 and 2 took 2.8x out of the gap. They did not, and could
 not, close it.
 
@@ -663,7 +663,7 @@ could never run anywhere it would be run — the module now also compiles under
 
 ---
 
-### 2.13 The speed comparison — what rusty_alloc is actually FOR (added by P4c)
+### 2.13 The speed comparison — what rs_alloc is actually FOR (added by P4c)
 
 §2.9 through §2.12 measured footprint, where esp-alloc wins structurally.
 Throughput is the other half, it is what a size-class page allocator with
@@ -675,7 +675,7 @@ Same board, same one-source-two-arms harness, both arms given the SAME 192 KiB
 allocator can live on, the other must not let a budget difference masquerade as
 a speed difference). Nanoseconds per allocate/free pair, best of 5:
 
-| workload | esp-alloc | rusty_alloc | speedup |
+| workload | esp-alloc | rs_alloc | speedup |
 |---|---:|---:|---:|
 | harness floor, no allocator call | 162 | 162 | — |
 | 32 B alloc/free, one size | 1,638 | 625 | 2.62x |
@@ -722,7 +722,7 @@ asking for help.
 **And the footprint side, measured rather than estimated.** §2.9 asserted
 esp-alloc's floor as "~5.4 KiB (bytes live + headers)" from arithmetic. It has
 now been measured by shrinking its heap until it fails: **esp-alloc runs the
-same fs workload in 8 KiB**, against rusty_alloc's 68 KiB. So the honest pair is
+same fs workload in 8 KiB**, against rs_alloc's 68 KiB. So the honest pair is
 **2.1-3.9x faster, at 8.5x the RAM** — and both halves belong in the README,
 because a speed claim published without its cost is the kind of claim nobody
 should believe.
@@ -744,7 +744,7 @@ found a bug in itself first.**
 The first run aborted in `page::double_free_abort`. The cause was the harness:
 a shared `PTRS` slot array that `exhaust_recover` populated and never cleared,
 which `class_sweep` then iterated further than it had written, freeing stale
-addresses. **rusty_alloc was right and the harness was wrong** — and the
+addresses. **rs_alloc was right and the harness was wrong** — and the
 README's "a double free aborts instead of corrupting" is now demonstrated on
 silicon rather than asserted.
 
@@ -942,13 +942,13 @@ against the state after P4e. This is what closing them cost.
 chip — so every defect P0-P4e found would have sailed through. A new `embedded`
 job now runs the small-profile suite, clippy on both the small profile and
 `no_std`, and builds BOTH bare-metal RISC-V targets at BOTH geometries, plus
-`rusty_alloc-api`. Xtensa stays out because it is not a stock rustup target; the
+`rs_alloc-api`. Xtensa stays out because it is not a stock rustup target; the
 board runs are evidence, not a gate.
 
 **2. The release state was incoherent.** `Cargo.toml` said `1.1.5`, the README
 said `1.1.4`, tags stopped at `v1.1.4`, and a commit was titled
 `chore: release v2.0.0`. The truth: release-plz titled the PR after
-`rusty_alloc_api`'s major bump while the workspace went to 1.1.5. README now
+`rs_alloc_api`'s major bump while the workspace went to 1.1.5. README now
 states what is released and that `main` is ahead of it, and the CHANGELOG's
 `[Unreleased]` section documents every fix and addition from this campaign so
 the next release notes are true.
@@ -1036,10 +1036,10 @@ cascade (applied, measured, reverted):
 
 ```sh
 rustup target add riscv32imac-unknown-none-elf --toolchain 1.97.1
-cargo build -p rusty_alloc --target riscv32imac-unknown-none-elf   # 224
+cargo build -p rs_alloc --target riscv32imac-unknown-none-elf   # 224
 # then, temporarily, `#![cfg_attr(ra_p0_probe, no_std)]` atop lib.rs:
 RUSTFLAGS="--cfg ra_p0_probe" \
-  cargo build -p rusty_alloc --target riscv32imac-unknown-none-elf # 55
+  cargo build -p rs_alloc --target riscv32imac-unknown-none-elf # 55
 ```
 
 **Read this before P1:** the 224 was within one step of tripping this
@@ -1056,7 +1056,7 @@ platform path, and a fixed-region path. Nothing else changes.
 benches move by less than the harness's own null-arm floor, and a new test
 builds an arena over a static 512 KiB region and serves allocations from it.
 
-**What landed:** `crates/rusty_alloc/src/prim/fixed.rs` — a first-fit,
+**What landed:** `crates/rs_alloc/src/prim/fixed.rs` — a first-fit,
 coalescing free list of at most 32 extents over a `&'static mut [u8]` handed
 over once — and the fifth arm in `prim/mod.rs`. Always compiled, selected only
 where no platform arm matches. **Zero unsafe dereferences added to the shipped
@@ -1096,7 +1096,7 @@ compile-time signature. It has a runtime one: on a registered, entirely free
 The alignment half is the one no larger region fixes — it is P2's real subject.
 
 **Carry into P2:** fold §2.5 in (it is deletion, not a port), and delete
-`rusty_alloc_ffi/src/lib.rs:9`'s false "the core crate is no_std" comment.
+`rs_alloc_ffi/src/lib.rs:9`'s false "the core crate is no_std" comment.
 
 ### P2 — the geometry (host) — ✅ **DONE 2026-09-07**
 
@@ -1190,7 +1190,7 @@ small-profile and `no_std` configurations.
 - **§2.5 folded in**, as §6 asked, keeping the `out_fmt` hook seam alive.
 - **A third instance of P0's bucket A**: `random::os_entropy` and
   `stats::process_info` also selected four ways with no default arm. Both fixed.
-- **`rusty_alloc_ffi/src/lib.rs:9`'s false comment is now true** — the core
+- **`rs_alloc_ffi/src/lib.rs:9`'s false comment is now true** — the core
   crate really is `no_std` (behind the default `std` feature).
 
 ### P4 — on a chip (bench) — ✅ **PASSED 2026-09-07, on a XIAO ESP32-S3 Sense**
@@ -1211,7 +1211,7 @@ counters before clocks).
 --expect`, which packs the filesystem, images, fits, flashes and monitors.
 
 ```
-[heap] arm: rusty_alloc
+[heap] arm: rs_alloc
 littlefs 2.0: 1261 blocks of 4096
 config.json: { "blink_ms": 250, "greeting": "hello from data/config.json" }
 index.html: 318 bytes, title "blink-fs"
@@ -1233,10 +1233,10 @@ The numbers are §2.8. Three things about the method are worth carrying:
 - **Neither allocator's own stats could answer the question.**
   `esp_alloc::HEAP.used()` read **0 at every stage** because the file buffers
   drop before each sample — a clean number measuring nothing — and its
-  `max_usage` is behind a feature `rusty_alloc` has no counterpart for. The
+  `max_usage` is behind a feature `rs_alloc` has no counterpart for. The
   peak is therefore measured OUTSIDE both, by one wrapper present in both arms.
 - **P3's LTO caution is discharged, not assumed.** Both arms report an
-  identical PEAK and rusty_alloc's region consumption moves 0 → 132 KiB, so
+  identical PEAK and rs_alloc's region consumption moves 0 → 132 KiB, so
   both allocators are provably reached.
 
 Artifacts: `janus/espino/examples/blink-fs-p4` — one source, both arms, the arm
@@ -1296,7 +1296,7 @@ portfolio. If P4's numbers show a materially larger footprint on a part with
 may not.
 
 > **P4 (2026-09-07) SETTLES the measurement half, on silicon.** The workload's
-> true demand is **4.9 KB**. esp-alloc serves it from 96 KiB; rusty_alloc needs
+> true demand is **4.9 KB**. esp-alloc serves it from 96 KiB; rs_alloc needs
 > **192 KiB — 2x the region, 37 % of the S3's entire SRAM — and +9.7 % of app
 > flash** (§2.8). So the answer to "if P4's numbers show a materially larger
 > footprint, the safety argument has to carry the whole weight" is: **they do,

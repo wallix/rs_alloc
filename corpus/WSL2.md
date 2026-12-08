@@ -15,13 +15,13 @@ Inside Ubuntu:
 ```bash
 sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build git \
     unzip dos2unix   # unzip + dos2unix: undocumented needs of the shbench patch step (2026-08-05)
-cd /mnt/c/Users/talmo/coding/rusty_alloc          # or a native-FS clone (faster I/O)
+cd /mnt/c/Users/talmo/coding/rs_alloc          # or a native-FS clone (faster I/O)
 git submodule update --init corpus/mimalloc-bench oracle/mimalloc
 cd corpus/mimalloc-bench
 ./build-bench-env.sh bench mi                     # benchmarks + C mimalloc arm
 ```
 
-> Prefer cloning to `~/rusty_alloc` inside WSL for corpus runs — /mnt/c file I/O
+> Prefer cloning to `~/rs_alloc` inside WSL for corpus runs — /mnt/c file I/O
 > skews gs/lean-style benchmarks. The repo is the same either way; provenance
 > lines must say which filesystem the run used.
 
@@ -38,6 +38,6 @@ method line (machine, filesystem, arm order, N).
 
 ## The `ra` arm (M7)
 
-At M7 `rusty_alloc_override` registers as allocator `ra` (plus `rad` = debug_checks,
+At M7 `rs_alloc_override` registers as allocator `ra` (plus `rad` = debug_checks,
 `ras` = secure) in `build-bench-env.sh`, loaded via LD_PRELOAD exactly like `mi`.
 Until then the corpus only exercises the oracle side.

@@ -13,7 +13,7 @@
 # Same binary, same work, only the population size changes.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 
 peak_kib() { # preload, n
@@ -30,7 +30,7 @@ best() { # preload, n  -> best of 3, KiB
     echo "$b"
 }
 
-printf "%-10s %12s %12s %12s %10s\n" entries mimalloc rusty_alloc gap gap%
+printf "%-10s %12s %12s %12s %10s\n" entries mimalloc rs_alloc gap gap%
 printf "%-10s %12s %12s %12s %10s\n" ------- -------- ----------- --- ----
 for n in 50000 100000 200000 400000; do
     m=$(best "$MI" "$n")

@@ -8,7 +8,7 @@
 
 use core::alloc::{Allocator, Layout};
 use core::ptr::NonNull;
-use rusty_alloc_api::{Heap, RustyAlloc};
+use rs_alloc_api::{Heap, RsAlloc};
 
 /// # Safety
 /// `align` is a power of two and `size` rounded up to it fits `isize`.
@@ -92,7 +92,7 @@ macro_rules! probes {
 }
 
 probes!(probe_global_allocate, probe_global_allocate_zeroed, probe_global_deallocate,
-        probe_global_grow, probe_global_grow_zeroed, probe_global_shrink; () => RustyAlloc);
+        probe_global_grow, probe_global_grow_zeroed, probe_global_shrink; () => RsAlloc);
 probes!(probe_heap_allocate, probe_heap_allocate_zeroed, probe_heap_deallocate,
         probe_heap_grow, probe_heap_grow_zeroed, probe_heap_shrink; (h: &Heap) => h);
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The wasm size ratchet.
 #
-# An integrator reported rusty_alloc adding ~12% to their gzipped bundle, and
+# An integrator reported rs_alloc adding ~12% to their gzipped bundle, and
 # the cause had been sitting in the crate for its whole life: the option
 # environment pass ran on `wasm32-unknown-unknown`, where `std::env::var` is a
 # stub that always fails. `options::get` was the LARGEST function in a wasm
@@ -23,7 +23,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 BASELINE_FILE="tools/wasm-size-baseline.txt"
-ART="target/wasm32-unknown-unknown/bench-dist/rusty_alloc_wasm.wasm"
+ART="target/wasm32-unknown-unknown/bench-dist/rs_alloc_wasm.wasm"
 # Headroom for toolchain drift: rustc's own codegen moves a little between
 # patch releases, and a gate that cries wolf gets disabled.
 TOLERANCE_PCT=3
@@ -32,7 +32,7 @@ update=0
 [ "${1:-}" = "--update" ] && update=1
 
 echo "building the wasm fixture (bench-dist: no debug info)"
-cargo build -p rusty_alloc-wasm --target wasm32-unknown-unknown --profile bench-dist \
+cargo build -p rs_alloc-wasm --target wasm32-unknown-unknown --profile bench-dist \
   >/dev/null 2>&1 || { echo "build FAILED" >&2; exit 1; }
 [ -f "$ART" ] || { echo "missing $ART" >&2; exit 1; }
 

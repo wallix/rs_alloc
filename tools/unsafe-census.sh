@@ -66,7 +66,7 @@ if [ "$cur_total" -gt "$base_total" ]; then
 RATCHET FAILED: unsafe grew $base_total -> $cur_total.
 
 That is not automatically wrong — an allocator legitimately adds unsafe — but
-it must be DELIBERATE. Add the new sites to crates/rusty_alloc/UNSAFE.md with
+it must be DELIBERATE. Add the new sites to crates/rs_alloc/UNSAFE.md with
 their purpose and audit date, then re-run with --update in the same commit.
 EOF
     rm -f "$cur"; exit 1

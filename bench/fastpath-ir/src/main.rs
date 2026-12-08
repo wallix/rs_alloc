@@ -12,7 +12,7 @@
 //!
 //! # The two arms
 //!
-//! * `general` — `RustyAlloc` through `GlobalAlloc`, which is what the A/B
+//! * `general` — `RsAlloc` through `GlobalAlloc`, which is what the A/B
 //!   cell measures and what a `Box` or a `Vec` reaches.
 //! * `pool` — a fixed-size free list. **A different strategy, not a faster
 //!   allocator**, and it is only applicable where the size is known at
@@ -48,7 +48,7 @@
 use std::alloc::{GlobalAlloc, Layout};
 
 #[global_allocator]
-static ALLOC: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+static ALLOC: rs_alloc_api::RsAlloc = rs_alloc_api::RsAlloc;
 
 /// A fixed-size free list over one contiguous arena.
 ///

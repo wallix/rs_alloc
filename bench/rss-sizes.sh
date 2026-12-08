@@ -2,7 +2,7 @@
 # At a FIXED thread count, sweep allocation SIZE.
 #
 # rss-threads.sh confirmed per-thread retention is the mechanism (RSS scales
-# linearly with threads) but found rusty_alloc retaining HALF what mimalloc
+# linearly with threads) but found rs_alloc retaining HALF what mimalloc
 # does — the opposite of FFAI's +17.9%. The remaining variable is size: that
 # sweep capped at 32 KB (binned path), while Diana allocates tensors in the
 # hundreds-of-KB..MB range, which take the span/huge path — arena-backed and
@@ -11,7 +11,7 @@
 # If the sign flips as size grows, large-allocation retention is the gap.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_rss_threads"
 THREADS="${THREADS:-8}"
@@ -32,7 +32,7 @@ peak() { # preload, maxsize
 
 echo "peak RSS at $THREADS threads, sweeping max allocation size"
 echo
-printf "%-12s %12s %12s %12s\n" max-size mimalloc rusty_alloc "ra-mi"
+printf "%-12s %12s %12s %12s\n" max-size mimalloc rs_alloc "ra-mi"
 printf "%-12s %12s %12s %12s\n" -------- -------- ----------- -----
 for sz in 32768 262144 1048576 4194304; do
     m=$(peak "$MI" "$sz")

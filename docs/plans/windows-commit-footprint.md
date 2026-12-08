@@ -1,11 +1,11 @@
 # Windows commit footprint (issue #63)
 
 Status: diagnosed and built 2026-12-02 (see Outcome); not merged.
-Branch `fix/commit-footprint`, worktree `E:/coding/rusty_alloc-i63`. Kit: `bench/issue63/`.
+Branch `fix/commit-footprint`, worktree `E:/coding/rs_alloc-i63`. Kit: `bench/issue63/`.
 
 ## The report
 
-fast-decomp (`b64727a`, Rust 1.100, release profile) with `rusty_alloc-api` 2.6.0 as the
+fast-decomp (`b64727a`, Rust 1.100, release profile) with `rs_alloc-api` 2.6.0 as the
 global allocator is faster than the Windows heap and commits far more memory.
 Reproduced here, same binaries and corpus as the issue:
 
@@ -211,7 +211,7 @@ What that led to:
   0 ms 366 to 376; the Windows heap is 358 to 364. The same settings on a
   loop that allocates and frees 50 MiB of small blocks back to back: 0.52 s
   at 10 ms, 0.83 at 3, 1.21 at 1, 1.83 at 0. The default stays 10 ms.
-  `RUSTY_ALLOC_PURGE_DELAY` is the knob for a program that would rather have
+  `RS_ALLOC_PURGE_DELAY` is the knob for a program that would rather have
   the memory.
 
 Final numbers, same harness (the machine was busier in this round: the noise
@@ -281,7 +281,7 @@ coming back. Evidence strict enough never to be wrong is too rare to move
 the peak. So at the default delay the remaining gap on OpenTTD (about 8 %,
 30 MiB) is what a 10 ms reuse cache holds across six heaps, and every way of
 giving it back sooner is paid for by some program that wanted it back.
-`RUSTY_ALLOC_PURGE_DELAY` remains the knob for a program that knows it does
+`RS_ALLOC_PURGE_DELAY` remains the knob for a program that knows it does
 not.
 
 The third pass's tree on the same counter, against 2.6.0 (minimum / median

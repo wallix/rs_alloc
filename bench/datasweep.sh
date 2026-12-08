@@ -16,7 +16,7 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scale="${1:-1}"
 
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 JE="${JE_LIB:-/usr/lib/x86_64-linux-gnu/libjemalloc.so.2}"
 
@@ -61,12 +61,12 @@ run_arm jemalloc "$JE"
 if [ "${DATASWEEP_RA_VARIANTS:-0}" != "0" ]; then
     for feat in secure debug_checks; do
         tgt="$HOME/ra_target_$feat"
-        if CARGO_TARGET_DIR="$tgt" cargo build --release -p rusty_alloc-override \
-               --features "rusty_alloc/$feat" >/dev/null 2>&1
+        if CARGO_TARGET_DIR="$tgt" cargo build --release -p rs_alloc-override \
+               --features "rs_alloc/$feat" >/dev/null 2>&1
         then
-            run_arm "ra/$feat" "$tgt/release/librusty_alloc_override.so"
+            run_arm "ra/$feat" "$tgt/release/librs_alloc_override.so"
         else
-            printf "  %-8s BUILD FAILED (features rusty_alloc/%s)\n" "ra/$feat" "$feat"
+            printf "  %-8s BUILD FAILED (features rs_alloc/%s)\n" "ra/$feat" "$feat"
             rc_all=1
         fi
     done

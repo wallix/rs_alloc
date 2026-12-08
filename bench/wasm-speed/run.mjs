@@ -33,7 +33,7 @@ function best(fn, kind, iters) {
 // that disagreed in SIGN on the same change. Alternating the arms within each
 // repeat and taking the per-arm minimum cancels any drift slower than one
 // repeat, which is what makes a 10% effect resolvable at all.
-const names = ['dlmalloc', 'rusty_alloc'];
+const names = ['dlmalloc', 'rs_alloc'];
 const fns = [await load(process.argv[2]), await load(process.argv[3])];
 // Warm EVERY branch of BOTH modules first. V8 tiers wasm up per code path, so
 // timing a cold branch against a hot one produced a "floor" that differed 8x
@@ -41,7 +41,7 @@ const fns = [await load(process.argv[2]), await load(process.argv[3])];
 // harness, not the allocator, was being measured.
 for (const fn of fns) for (const k of [0, 1, 2, 3, 4]) fn(k, k === 2 ? 300 : 20_000);
 
-const arms = { dlmalloc: { floor: null, rows: {} }, rusty_alloc: { floor: null, rows: {} } };
+const arms = { dlmalloc: { floor: null, rows: {} }, rs_alloc: { floor: null, rows: {} } };
 const acc = new Map(); // "arm|kind" -> {ns, sum}
 for (let r = 0; r < RUNS; r++) {
   for (const w of [{ kind: 0, name: '__floor', iters: 200_000 }, ...WORK]) {
@@ -61,11 +61,11 @@ for (let a = 0; a < 2; a++) {
 }
 
 const f0 = arms.dlmalloc.floor.ns / 200_000;
-const f1 = arms.rusty_alloc.floor.ns / 200_000;
-console.log(`\nharness floor (no allocator call): dlmalloc ${f0.toFixed(1)} ns/op, rusty_alloc ${f1.toFixed(1)} ns/op`);
-console.log(`${'workload'.padEnd(24)}${'dlmalloc'.padStart(12)}${'rusty_alloc'.padStart(13)}${'speedup'.padStart(10)}   checksums`);
+const f1 = arms.rs_alloc.floor.ns / 200_000;
+console.log(`\nharness floor (no allocator call): dlmalloc ${f0.toFixed(1)} ns/op, rs_alloc ${f1.toFixed(1)} ns/op`);
+console.log(`${'workload'.padEnd(24)}${'dlmalloc'.padStart(12)}${'rs_alloc'.padStart(13)}${'speedup'.padStart(10)}   checksums`);
 for (const w of WORK) {
-  const a = arms.dlmalloc.rows[w.name], b = arms.rusty_alloc.rows[w.name];
+  const a = arms.dlmalloc.rows[w.name], b = arms.rs_alloc.rows[w.name];
   const an = a.ns / w.ops - f0, bn = b.ns / w.ops - f1;
   const ok = a.sum === b.sum ? `match (${a.sum})` : `MISMATCH ${a.sum} vs ${b.sum}`;
   const ar = a.ns / w.ops, br = b.ns / w.ops;

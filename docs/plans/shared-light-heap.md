@@ -11,8 +11,8 @@ pages, 3 live blocks in each of 15 classes from 16 B to 4 KiB):
 
 | allocator | KiB per thread |
 |---|---|
-| rusty_alloc 2.2.7, default geometry | ~97 |
-| rusty_alloc 2.2.7, `ra_small_profile` | ~94 |
+| rs_alloc 2.2.7, default geometry | ~97 |
+| rs_alloc 2.2.7, `ra_small_profile` | ~94 |
 | musl malloc | ~44 |
 
 Freeing half the blocks and calling `collect(true)` returned nothing: every

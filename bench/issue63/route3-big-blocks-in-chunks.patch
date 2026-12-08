@@ -1,5 +1,5 @@
---- a/crates/rusty_alloc/src/arena.rs	2026-12-02 12:55:16.000000000 -0700
-+++ b/crates/rusty_alloc/src/arena.rs	2026-12-02 13:30:46.000000000 -0700
+--- a/crates/rs_alloc/src/arena.rs	2026-12-02 12:55:16.000000000 -0700
++++ b/crates/rs_alloc/src/arena.rs	2026-12-02 13:30:46.000000000 -0700
 @@ -85,6 +85,12 @@
      /// Wrapping milliseconds at which the earliest pending chunk falls due; 0
      /// when none is pending.
@@ -200,8 +200,8 @@
                          }
                          purged += 1;
                      }
---- a/crates/rusty_alloc/src/segment.rs	2026-12-02 12:55:16.000000000 -0700
-+++ b/crates/rusty_alloc/src/segment.rs	2026-12-02 13:30:48.000000000 -0700
+--- a/crates/rs_alloc/src/segment.rs	2026-12-02 12:55:16.000000000 -0700
++++ b/crates/rs_alloc/src/segment.rs	2026-12-02 13:30:48.000000000 -0700
 @@ -641,21 +641,31 @@
  pub fn segment_alloc_for(arena_id: i32, first: usize) -> Result<*mut Segment, PrimError> {
      let mut init = (HEADER_SLICES + first).min(SLICES_PER_SEGMENT);
@@ -434,8 +434,8 @@
          if chunked && delay == 0 && crate::arena::owns(seg.cast()) {
              let base = seg.cast::<u8>().add(HEADER_SLICES * SEGMENT_SLICE_SIZE);
              let bytes = (*seg).total_size - HEADER_SLICES * SEGMENT_SLICE_SIZE;
---- a/crates/rusty_alloc/src/heap.rs	2026-12-02 12:55:16.000000000 -0700
-+++ b/crates/rusty_alloc/src/heap.rs	2026-12-02 13:30:48.000000000 -0700
+--- a/crates/rs_alloc/src/heap.rs	2026-12-02 12:55:16.000000000 -0700
++++ b/crates/rs_alloc/src/heap.rs	2026-12-02 13:30:48.000000000 -0700
 @@ -259,6 +259,10 @@
      /// When [`Heap::purge_tick`] last looked at this heap's free spans, in
      /// milliseconds of `prim::clock_now`, wrapping.
@@ -491,8 +491,8 @@
              Ok((seg, block)) => {
                  // SAFETY: fresh segment we own; page slot 1 is its block's
                  // metadata. DELAYED + xheap route remote frees through our
---- a/crates/rusty_alloc/src/alloc.rs	2026-12-02 12:55:16.000000000 -0700
-+++ b/crates/rusty_alloc/src/alloc.rs	2026-12-02 13:30:50.000000000 -0700
+--- a/crates/rs_alloc/src/alloc.rs	2026-12-02 12:55:16.000000000 -0700
++++ b/crates/rs_alloc/src/alloc.rs	2026-12-02 13:30:50.000000000 -0700
 @@ -2523,12 +2523,28 @@
  unsafe fn large_grows_in_place(seg: *mut Segment, pg: *mut Page, newsize: usize) -> bool {
      // SAFETY: caller contract.

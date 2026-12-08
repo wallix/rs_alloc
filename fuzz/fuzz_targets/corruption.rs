@@ -35,9 +35,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rusty_alloc::alloc;
-use rusty_alloc::page::link_is_plausible;
-use rusty_alloc::types::SEGMENT_SIZE;
+use rs_alloc::alloc;
+use rs_alloc::page::link_is_plausible;
+use rs_alloc::types::SEGMENT_SIZE;
 
 /// The naive statement of "same 32 MiB segment", written deliberately
 /// differently from the implementation (`(a ^ b) < SEGMENT_SIZE`) so that
@@ -48,7 +48,7 @@ fn same_segment_reference(a: usize, b: usize) -> bool {
 
 /// The alignment half, likewise restated.
 fn aligned_reference(a: usize) -> bool {
-    a % rusty_alloc::types::MAX_ALIGN_SIZE.min(8) == 0
+    a % rs_alloc::types::MAX_ALIGN_SIZE.min(8) == 0
 }
 
 fn take8(it: &mut impl Iterator<Item = u8>) -> usize {

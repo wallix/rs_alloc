@@ -1,7 +1,7 @@
-diff --git a/crates/rusty_alloc/src/page.rs b/crates/rusty_alloc/src/page.rs
+diff --git a/crates/rs_alloc/src/page.rs b/crates/rs_alloc/src/page.rs
 index 7d921bf..c24b24d 100644
---- a/crates/rusty_alloc/src/page.rs
-+++ b/crates/rusty_alloc/src/page.rs
+--- a/crates/rs_alloc/src/page.rs
++++ b/crates/rs_alloc/src/page.rs
 @@ -1584,6 +1584,7 @@ pub unsafe fn page_extend_inline(page: *mut Page, area: *mut u8) {
          let head = link_run(page, start, bsize, take, (*page).free);
          (*page).free = head;
@@ -10,10 +10,10 @@ index 7d921bf..c24b24d 100644
      }
  }
  
-diff --git a/crates/rusty_alloc/src/segment.rs b/crates/rusty_alloc/src/segment.rs
+diff --git a/crates/rs_alloc/src/segment.rs b/crates/rs_alloc/src/segment.rs
 index 98b7a76..50fcc91 100644
---- a/crates/rusty_alloc/src/segment.rs
-+++ b/crates/rusty_alloc/src/segment.rs
+--- a/crates/rs_alloc/src/segment.rs
++++ b/crates/rs_alloc/src/segment.rs
 @@ -223,7 +223,7 @@ pub const LAZY_COMMIT: bool =
  /// double from the header up to this step, so a full segment costs about a
  /// dozen commit calls and the committed-but-uncarved tail stays under

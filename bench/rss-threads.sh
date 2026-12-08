@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Does peak RSS scale with THREAD COUNT? (per-thread heap retention)
 #
-# The single-threaded bench/rss.sh showed rusty_alloc at or below mimalloc.
+# The single-threaded bench/rss.sh showed rs_alloc at or below mimalloc.
 # FFAI, at 28 threads, measured +17.9%. If retention is per-heap, the gap must
 # GROW with thread count — and a one-thread benchmark is structurally blind to
 # it. This sweeps N and prints the per-thread cost of each allocator.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librusty_alloc_override.so}"
+RA="${RA_OVERRIDE_LIB:-$HOME/ra_target/release/librs_alloc_override.so}"
 MI="${MI_ORACLE_LIB:-$root/oracle/out/linux/mi/libmimalloc.so}"
 BIN="$HOME/ra_rss_threads"
 ROUNDS="${ROUNDS:-40}"
@@ -26,7 +26,7 @@ peak() { # preload, threads, extra env...
     echo "$best"
 }
 
-printf "%-8s %12s %12s %12s %12s\n" threads mimalloc rusty_alloc "ra+purge" "ra-mi"
+printf "%-8s %12s %12s %12s %12s\n" threads mimalloc rs_alloc "ra+purge" "ra-mi"
 printf "%-8s %12s %12s %12s %12s\n" ------- -------- ----------- -------- -----
 for n in 1 4 8 16 28; do
     m=$(peak "$MI" "$n")

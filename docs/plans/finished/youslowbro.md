@@ -1,4 +1,4 @@
-# You slow, bro? Where rusty_alloc loses, measured from a real consumer
+# You slow, bro? Where rs_alloc loses, measured from a real consumer
 
 **Status: RESOLVED 2026-09-24 — see §8.** Both findings fixed and measured on
 this report's own probe: the huge `realloc` steps went from 1.41x / 1.23x
@@ -7,16 +7,16 @@ from 263 to 12, which is mimalloc's own count on the same probe. Candidate B
 was the mechanism. §5 got its README line and a backlog entry.
 
 Originally: measured, nothing implemented. · **Date:** 2026-09-24 ·
-**Build:** `rusty_alloc-api` **2.2.0 from crates.io** (not this repo's HEAD,
+**Build:** `rs_alloc-api` **2.2.0 from crates.io** (not this repo's HEAD,
 which has uncommitted changes that were left untouched) · **Box:** Windows 11
 Home, Intel i7-14650HX, 16 cores / 24 threads, 32 GB, **native Windows, not
 WSL** · **Reference:** `mimalloc` 0.1.52 (`libmimalloc-sys` 0.1.49, built
 from its C source) and the Windows system heap
 
 This note comes from outside the team. `rusty_esp_sense`, a Janus host
-pipeline built on candle and rayon, adopted rusty_alloc as its binary's
+pipeline built on candle and rayon, adopted rs_alloc as its binary's
 global allocator. Its benchmark got **7.5 % faster** (1,945 → 1,759 ms, 15/16
-alternating pairs, z 3.50). While pricing that change we measured rusty_alloc
+alternating pairs, z 3.50). While pricing that change we measured rs_alloc
 directly against mimalloc and the system heap on the allocation patterns
 that pipeline produces. The short version: **you are not slow in general.**
 There is one real loss, one start-up cost, and two memory notes worth
@@ -26,7 +26,7 @@ knowing.
 
 ## 0. The answer in one paragraph
 
-Against mimalloc, rusty_alloc is at parity or better on 13 of the 16
+Against mimalloc, rs_alloc is at parity or better on 13 of the 16
 workloads we ran, and clearly faster on three of them (cross-thread free of
 224 B blocks 0.73×, 24-thread churn of 4 KB blocks 0.77×, repeated fresh
 blocks below 32 MiB 0.81-0.85×). **The one real loss is `realloc` that
@@ -45,7 +45,7 @@ mimalloc makes none, and its source line is identified (§4).
 
 - **One probe source, three binaries.** A small Rust program runs each
   workload best-of-N and prints milliseconds. It is compiled three times: as
-  `#[global_allocator]` it uses `rusty_alloc_api::RustyAlloc`,
+  `#[global_allocator]` it uses `rs_alloc_api::RsAlloc`,
   `mimalloc::MiMalloc` or `std::alloc::System`. All three sit behind the same
   thin counting wrapper, so the counts in §4 are like for like. Source:
   `F:/janus-data/raprobe/`, `cargo build --release --features rusty|mi`.
@@ -65,9 +65,9 @@ mimalloc makes none, and its source line is identified (§4).
 
 ## 2. The numbers
 
-### Speed against mimalloc (ratio = rusty_alloc / mimalloc; below 1 means rusty_alloc is faster)
+### Speed against mimalloc (ratio = rs_alloc / mimalloc; below 1 means rs_alloc is faster)
 
-| workload | mimalloc | rusty_alloc | ratio | rusty faster |
+| workload | mimalloc | rs_alloc | ratio | rusty faster |
 |---|---:|---:|---:|---:|
 | 5,900 × 224 B kept, then freed | 0.245 ms | 0.228 ms | 0.931 | 4/5 |
 | 5,900 × 11.2 KB kept, then freed | 10.6 ms | 10.8 ms | 1.017 | 2/5 |
@@ -86,13 +86,13 @@ mimalloc makes none, and its source line is identified (§4).
 | **Vec growth by push to 64 MB × 3** | 30.2 ms | 37.2 ms | **1.231** | **0/6** |
 | fresh huge 33-128 MB, per buffer | 2.06-8.83 ms | 2.14-9.08 ms | 1.01-1.04 | 1-2/6 |
 
-Against the Windows system heap, rusty_alloc wins every workload above, from
+Against the Windows system heap, rs_alloc wins every workload above, from
 0.05× to 0.67×. For a Windows consumer that is the headline, and it is why
 `rusty_esp_sense` ships it.
 
 ### Memory (working set from `K32GetProcessMemoryInfo`)
 
-| probe | system | mimalloc | rusty_alloc |
+| probe | system | mimalloc | rs_alloc |
 |---|---:|---:|---:|
 | 12 × 38 MB live | 460 MB | 461 MB | 461 MB |
 | …all freed | **4 MB** | 461 MB | 461 MB |
@@ -160,19 +160,19 @@ once per doubling above the segment size. That is 1.23×, 0/6, measured.
 
 ## 4. Finding 2: 251 start-up allocations re-enter the global allocator
 
-On the first allocation of a process, rusty_alloc makes **251 allocations
+On the first allocation of a process, rs_alloc makes **251 allocations
 through the global allocator** before returning. mimalloc and the system
 heap make **none**. The same probe, behind the same counting wrapper, reads
 261 against 10. In `rusty_esp_sense` this showed up as a constant +251
 allocations (+9 KB) in every command's census, `run` included.
 
-**Mechanism** (`crates/rusty_alloc/src/options.rs`, the `std` environment
+**Mechanism** (`crates/rs_alloc/src/options.rs`, the `std` environment
 pass, around lines 352-356):
 
 ```rust
 for i in 0..OPTION_COUNT {                      // 38 options
     let name = OPTION_NAMES[i].to_uppercase();  // a String
-    let val = std::env::var(std::format!("RUSTY_ALLOC_{name}"))   // a String + env lookup
+    let val = std::env::var(std::format!("RS_ALLOC_{name}"))   // a String + env lookup
         .or_else(|_| std::env::var(std::format!("MIMALLOC_{name}")))  // another pair
         ...
 ```
@@ -325,7 +325,7 @@ And against mimalloc, which is what §2 asked:
 
 Fixes 1 and 2 from the list, combined and without the single environment
 walk: the key is built by hand in a stack buffer whose size is a `const` over
-the table (`RUSTY_ALLOC_` + the longest name + NUL), the value lands in a
+the table (`RS_ALLOC_` + the longest name + NUL), the value lands in a
 64-byte stack buffer through a new `prim::getenv` — `libc::getenv` on unix and
 `GetEnvironmentVariableA` on Windows, the two calls upstream's own prim makes
 — and the value grammar is parsed on those bytes in place. One lookup per
@@ -339,7 +339,7 @@ The deterministic check this section asked for, on this probe's counting
 wrapper: **`startup` read 263 on 2.2.0 and reads 12 now; mimalloc reads 12.**
 Two tests keep it: `tests/options_env.rs` sets both prefixes, a precedence
 conflict, `YES` and a KiB size in a child process and reads them back through
-`options::get`; `rusty_alloc_api/tests/reentrancy.rs` wraps `RustyAlloc` in a
+`options::get`; `rs_alloc_api/tests/reentrancy.rs` wraps `RsAlloc` in a
 depth-counting `GlobalAlloc` and fails if the allocator ever allocates through
 the global allocator while serving a request (it read 0 of 395 calls; it
 would have read 251).
@@ -363,8 +363,8 @@ is this probe's working-set number, not an instruction count.
 
 ### Gates
 
-`cargo test -p rusty_alloc` 144/0 at default features, plus `debug_checks`
-and `secure`; the `rusty_alloc-api` suite with the new re-entrancy test;
+`cargo test -p rs_alloc` 144/0 at default features, plus `debug_checks`
+and `secure`; the `rs_alloc-api` suite with the new re-entrancy test;
 clippy clean on the new code; `cargo fmt --check`; `tools/unsafe-census.sh
 --update` (928 → 931: one FFI block per prim backend, one `set_var` in a
 test, each rowed in `UNSAFE.md`). Not run here: callgrind (no Linux box) —
