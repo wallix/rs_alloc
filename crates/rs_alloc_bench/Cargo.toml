@@ -20,7 +20,7 @@ rs_alloc = { path = "../rs_alloc" }
 
 [dev-dependencies]
 rs_alloc-api = { path = "../rs_alloc_api" }
-libloading = "0.8"
+libloading = "0.9"
 
 [lints]
 workspace = true
