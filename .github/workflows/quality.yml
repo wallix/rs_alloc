@@ -1,0 +1,133 @@
+name: Quality
+
+# Reusable: every check a pull request must pass. Called by ci.yml (push/PR)
+# and release.yml (release gate), so a release is gated on the same checks as
+# ordinary CI.
+#
+# The workflow names tasks; Taskfile.yml says what they run. The Linux jobs
+# run them in the pinned image of .devcontainer/Dockerfile
+# (.github/actions/task), so the toolchains and tools are the image's, not the
+# runner's. One matrix entry per job runs them side by side; add an entry for
+# a new check. Locally, `task ci` is the same list in sequence.
+#
+# The Windows and macOS jobs run `task ci:native` on the runner itself, with
+# the toolchain rust-toolchain.toml pins and the task release the image pins
+# (`task versions:check` holds TASK_VERSION to the Dockerfile's).
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TASK_VERSION: v4.14.0
+
+# Actions are SHA-pinned: a moved tag must not change what CI runs.
+# checkout 11d5960a = v4.2.2 · cache 0057852b = v4. Bump deliberately.
+jobs:
+  linux:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint
+            tasks: versions:check fmt:check lint
+            timeout: 60
+          - name: test
+            tasks: test
+            timeout: 120
+          - name: static-analysis
+            tasks: static
+            timeout: 90
+          - name: supply-chain
+            tasks: supply-chain
+            timeout: 30
+          - name: wasm
+            tasks: wasm
+            timeout: 30
+          - name: embedded
+            tasks: embedded
+            timeout: 90
+          - name: cross
+            tasks: cross
+            timeout: 60
+          - name: oracle
+            tasks: oracle:check
+            timeout: 30
+          - name: preload
+            tasks: preload
+            timeout: 60
+          - name: fuzz-smoke
+            tasks: fuzz:smoke
+            timeout: 30
+          # Miri in four jobs, split by the clock: `rss_churn` and `stress_mt`
+          # are the long ones, and a job may run 6 hours at most. `miri` and
+          # `miri:api` run a process per test (cargo-nextest), as many at once
+          # as the runner has CPUs.
+          - name: miri
+            tasks: miri
+            timeout: 120
+          - name: miri (api)
+            tasks: miri:api
+            timeout: 120
+          - name: miri (stress_mt)
+            tasks: miri:stress-mt
+            timeout: 240
+          - name: miri (rss_churn)
+            tasks: miri:rss-churn
+            timeout: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/task
+        with:
+          tasks: ${{ matrix.tasks }}
+
+  # Runner images are pinned by version, as the toolchain and task are.
+  native:
+    name: native (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            archive: task-windows-x86_64.zip
+            sha256: d0996a1025240f3ac6d5677ad5f4ea6fc43f653b01e2639584db06a331b99db4
+          - os: macos-15
+            archive: task-macos-aarch64.tar.gz
+            sha256: 4d4ee582db540c43249f9fedb1dba9561908c84c93fbc60308cae1cd76a347d6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # With no argument, rustup installs what rust-toolchain.toml names.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Install the pinned task
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/task-bin"
+          cd "$RUNNER_TEMP/task-bin"
+          curl -fsSL --proto '=https' --tlsv1.2 -O \
+            "https://github.com/wallix/task-rs/releases/download/${TASK_VERSION}/${ARCHIVE}"
+          # Git Bash on Windows has sha256sum, not shasum; macOS has shasum.
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          echo "${SHA256}  ${ARCHIVE}" | "${sum[@]}" -c -
+          case "$ARCHIVE" in
+            *.zip) unzip -q "$ARCHIVE" ;;
+            *) tar -xzf "$ARCHIVE" ;;
+          esac
+          echo "$RUNNER_TEMP/task-bin" >> "$GITHUB_PATH"
+
+      - name: task ci:native
+        run: task ci:native

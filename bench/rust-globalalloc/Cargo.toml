@@ -1,0 +1,31 @@
+# Deterministic Rust workloads for the `GlobalAlloc` entry points
+# (`rs_alloc_api::RsAlloc`), which no C instrument in this repository
+# reaches: `__rust_alloc` and friends, hashbrown's 16-byte-aligned tables,
+# over-aligned realloc, and the drop path. Standalone (its own workspace) so the
+# main build never compiles it. Run `bench/rust-globalalloc.sh` under WSL/Linux.
+[package]
+name = "rust-globalalloc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# `allocator-api` for the `vec_*` workloads (Rust 1.100).
+rs_alloc-api = { path = "../../crates/rs_alloc_api", features = ["allocator-api"] }
+# The `cabi` arm: rs_alloc through its `mi_*` C ABI.
+rs_alloc-ffi = { path = "../../crates/rs_alloc_ffi", optional = true }
+
+[profile.release]
+debug = true
+
+[features]
+# The upstream C arm (src/arm.rs); needs UP_STATIC_DIR.
+upstream = []
+# rs_alloc through the same `mi_*_aligned` calls as the upstream arm, so the
+# Rust program around them is the upstream arm's: against `upstream` it
+# compares the allocators alone, against the default arm the entry points.
+cabi = ["dep:rs_alloc-ffi"]
+# rs_alloc `secure` against upstream MI_SECURE=4 (the script builds both).
+secure = ["rs_alloc-api/secure", "rs_alloc-ffi?/secure"]

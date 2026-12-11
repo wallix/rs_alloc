@@ -1,0 +1,142 @@
+name: Release
+
+# Publish a release from a `vX.Y.Z` tag.
+#
+# To release: bump `[workspace.package] version` in Cargo.toml, turn
+# `## [Unreleased]` into a dated `## [X.Y.Z]` section in the CHANGELOG.md of
+# both published crates, merge, then tag that commit `vX.Y.Z` and push the tag.
+#
+# prepare refuses, in seconds, a tag that does not match the version or has no
+# CHANGELOG section. quality (the same reusable workflow as CI) and proofs
+# (Kani) then run side by side. publish runs once both have passed: `rs_alloc`
+# and then `rs_alloc-api` go to crates.io, and the GitHub release gets the
+# CHANGELOG section as its body and a CycloneDX SBOM per published crate, so
+# anyone can answer "what was in this version" without trusting a lockfile
+# they cannot see.
+#
+# Every step of publish is idempotent: a crate version already on crates.io
+# is skipped and an existing release is completed. A failed publish is fixed
+# by re-running its job, never by moving the tag.
+#
+# Requires a `CARGO_REGISTRY_TOKEN` secret (scoped crates.io token).
+
+on:
+  push:
+    tags: ["v*"]
+
+# Never run two releases at once, and never cancel an in-flight publish: a
+# half-published dependency-ordered release is far worse than a late one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Default to read-only; the publish job opts up below.
+permissions:
+  contents: read
+
+# Actions are SHA-pinned. checkout 11d5960a = v4.2.2 ·
+# upload-artifact ea165f8d = v4.6.2 · attest-build-provenance ef244123 = v1.
+jobs:
+  prepare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.candidate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check the candidate
+        id: candidate
+        run: |
+          set -euo pipefail
+          version=$(sed -nE '/^\[workspace\.package\]/,/^\[/ s/^version = "(.*)"$/\1/p' Cargo.toml)
+          [ -n "$version" ] || { echo "no [workspace.package] version in Cargo.toml" >&2; exit 1; }
+          # Validated before it reaches $GITHUB_OUTPUT or a shell.
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo "not a release version: $version" >&2; exit 1; }
+          [ "$GITHUB_REF_NAME" = "v$version" ] ||
+            { echo "tag $GITHUB_REF_NAME does not match Cargo.toml's version $version" >&2; exit 1; }
+          for crate in rs_alloc rs_alloc_api; do
+            notes=$(awk -v v="$version" -f .github/release-notes.awk "crates/$crate/CHANGELOG.md")
+            [ -n "${notes//[[:space:]]/}" ] ||
+              { echo "crates/$crate/CHANGELOG.md has no '## [$version]' section" >&2; exit 1; }
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The same fmt, lint, test, static-analysis and supply-chain checks as CI.
+  quality:
+    needs: [prepare]
+    uses: ./.github/workflows/quality.yml
+
+  proofs:
+    needs: [prepare]
+    uses: ./.github/workflows/proofs.yml
+
+  publish:
+    needs: [prepare, quality, proofs]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: write # create the release and upload its assets
+      # `actions/attest-build-provenance` mints an OIDC token to sign the
+      # provenance statement, and needs both of these. Without
+      # `id-token: write` the step dies with "Unable to get
+      # ACTIONS_ID_TOKEN_REQUEST_URL", with the artifacts already attached.
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Keep checkout's token out of .git/config, where the build could
+          # read it.
+          persist-credentials: false
+
+      # `task publish` publishes the core, waits for the index, then
+      # publishes the API crate, and skips a version already there.
+      - name: Publish to crates.io
+        uses: ./.github/actions/task
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        with:
+          tasks: publish
+
+      # One SBOM per published crate, with checksums, from the committed
+      # Cargo.lock: the document describes the dependency set the
+      # release was built against, not whatever resolves on the day someone
+      # asks.
+      - name: Generate the SBOMs
+        uses: ./.github/actions/task
+        with:
+          tasks: sbom
+
+      # The core crate's CHANGELOG section is the release body.
+      - name: Write the release notes
+        run: |
+          awk -v v="$VERSION" -f .github/release-notes.awk crates/rs_alloc/CHANGELOG.md \
+            > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --title "$TAG" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$TAG" sbom/*.cdx.json sbom/SHA256SUMS.txt --clobber
+
+      # Build provenance: a signed, GitHub-attested statement of WHAT built
+      # these artifacts, from WHICH commit and workflow. It needs no human
+      # key; tag signing does, and is the owner's step.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        with:
+          subject-path: sbom/*.cdx.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom
+          path: sbom/

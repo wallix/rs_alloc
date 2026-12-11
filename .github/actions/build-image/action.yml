@@ -1,0 +1,56 @@
+name: Build the toolchain image
+description: Build a stage of .devcontainer/Dockerfile through the Actions cache and load it into Docker.
+
+# Every Linux job runs its tasks in the pinned image, and building it takes
+# minutes. BuildKit keys each layer on its instruction, so the cached layers
+# are reused only for the same Dockerfile; any change there rebuilds what it
+# touches. The image is loaded into Docker as `rs-alloc-<target>`.
+#
+# Only pushes to main write the cache; every other run (branches, pull
+# requests) only reads it, so an untrusted branch cannot seed what main loads.
+# A failed cache write does not fail the build.
+#
+# The cache saves time only: the image's contents are pinned by the Dockerfile
+# (base by digest, rustup-init and task by SHA-256, the rest by version).
+
+inputs:
+  target:
+    description: The Dockerfile stage (`dev`, or `proofs` for Kani).
+    default: dev
+
+runs:
+  using: composite
+  steps:
+    # BuildKit itself pinned by digest, like every other build input.
+    - name: Set up a BuildKit builder
+      id: buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        use: false
+        # Removed by the step after the build instead, once the image is loaded.
+        cleanup: false
+        driver-opts: image=moby/buildkit:v0.34.1@sha256:99368f3e46177c6405b9740e4461d91cee004128daeecca78d4ceac50ec1da5c
+
+    # mode=max: `proofs` builds on `dev`, and both stages' layers are kept.
+    - name: Build rs-alloc-${{ inputs.target }}
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: false
+        DOCKER_BUILD_SUMMARY: false
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: .devcontainer
+        file: .devcontainer/Dockerfile
+        target: ${{ inputs.target }}
+        tags: rs-alloc-${{ inputs.target }}
+        load: true
+        provenance: false
+        cache-from: type=gha,scope=rs-alloc-${{ inputs.target }}
+        cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,scope=rs-alloc-{0},mode=max,ignore-error=true', inputs.target) || '' }}
+
+    # The image is in Docker now; the builder's own copy of its layers would only take disk.
+    - name: Remove the builder
+      shell: bash
+      env:
+        BUILDER: ${{ steps.buildx.outputs.name }}
+      run: docker buildx rm "$BUILDER"

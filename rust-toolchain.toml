@@ -1,0 +1,21 @@
+[toolchain]
+# Pinned exactly: a floating "stable" means two machines — or CI a week
+# apart — build different compilers. Bump deliberately, with the gate battery.
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    # The bare-metal RISC-V target of the ESP32-C6/C61/H2 class of firmware.
+    "riscv32imac-unknown-none-elf",
+    # The `imafc` variant the ESP32-P4 and the C6's HP core use. CI's `embedded`
+    # job builds both, and a target listed for the action but not here is one
+    # `rustup` will not have on a fresh machine.
+    "riscv32imafc-unknown-none-elf",
+    # The wasm backend and its gates; listed so a fresh machine needs no
+    # manual `rustup target add`.
+    "wasm32-unknown-unknown",
+    # `task test:32bit`: the suite on upstream's 32-bit geometry. musl, so
+    # that it links without a 32-bit C toolchain.
+    "i686-unknown-linux-musl",
+]

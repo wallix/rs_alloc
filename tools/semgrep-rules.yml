@@ -1,0 +1,98 @@
+# Semgrep rules for rs_alloc.
+#
+# Clippy is a general Rust linter. These rules encode defect shapes specific
+# to this allocator, which a generic ruleset would not find.
+
+rules:
+  # ---------------------------------------------------------------------
+  # Use after free through a lifecycle call. A function that may RELEASE
+  # the segment it is handed returns `#[must_use] bool`; the trap is a
+  # caller silently discarding that answer and using the pointer.
+  # ---------------------------------------------------------------------
+  - id: discarded-lifecycle-result
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      `let _ =` on a segment/page lifecycle call discards a value that says
+      WHETHER THE OBJECT STILL EXISTS. Ignoring it is a use after free in
+      waiting (retire_span, segment_reclaim: the segment may be freed or
+      abandoned).
+      If this call site is genuinely terminal, say so in a comment on the
+      same line — every legitimate one in the tree already does.
+    patterns:
+      - pattern-regex: 'let\s+_\s*=\s*(self\.|\(\*[a-z_]+\)\.)?(retire_span|segment_reclaim)\s*\('
+      - pattern-not-regex: '.*//.*'
+    paths:
+      include: ['crates/rs_alloc/src/**']
+
+  # ---------------------------------------------------------------------
+  # Reachability and provenance follow POINTERS, not integers. A pointer
+  # stored as usize makes Miri report what it points to as leaked.
+  # ---------------------------------------------------------------------
+  - id: pointer-stored-as-integer
+    languages: [rust]
+    severity: WARNING
+    message: >-
+      A pointer stored in an integer field loses provenance and reachability
+      (Miri leak-checks by following pointers). Use AtomicPtr / *mut T
+      unless the integer form is load-bearing, and say why if it is.
+    patterns:
+      - pattern-regex: '(?i)pub\s+\w*(base|ptr|head|heap)\w*:\s*(AtomicUsize|usize)\s*,'
+      - pattern-not-regex: '.*(xheap|xthread|delayed|thread_id|subproc|owner_tid).*'
+    paths:
+      include: ['crates/rs_alloc/src/**']
+
+  # ---------------------------------------------------------------------
+  # The whole premise: no C in the dependency tree. deny.toml enforces this
+  # for cargo dependencies; this catches someone reaching for a build script
+  # or FFI shim inside the crate itself.
+  # ---------------------------------------------------------------------
+  - id: no-c-build-dependency
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A C build (cc/bindgen/pkg-config) inside the crate defeats the premise
+      of the project — pure Rust, no C toolchain, wasm-buildable. The
+      vendored oracle is a submodule and never a dependency.
+    pattern-regex: '\b(cc::Build|bindgen::|pkg_config::)'
+    paths:
+      include: ['crates/**']
+      exclude: ['**/build.rs.example']
+
+  # ---------------------------------------------------------------------
+  # The counters must stay debug-only: in release they would cost
+  # instructions on the hottest path and skew every comparison against
+  # upstream.
+  # ---------------------------------------------------------------------
+  - id: unconditional-hot-path-counter
+    languages: [rust]
+    severity: WARNING
+    message: >-
+      A `stats.*` increment that is not behind `#[cfg(debug_assertions)]`.
+      Upstream mimalloc compiles counters out of release (MI_STAT 0); ours
+      must too, or the fast path pays for telemetry nobody reads — and every
+      benchmark against the oracle becomes unfair.
+    # Multiline: a counter is FINE when a `#[cfg(debug_assertions)]` opens the
+    # block it sits in; matching only the increment line would report
+    # correctly gated counters.
+    patterns:
+      - pattern-regex: '(?s)\.stats\.(allocs|frees)\s*\+=\s*1'
+      - pattern-not-regex: '(?s)#\[cfg\(debug_assertions\)\][^}]*?\.stats\.(allocs|frees)\s*\+=\s*1'
+    paths:
+      include: ['crates/rs_alloc/src/alloc.rs', 'crates/rs_alloc/src/free.rs', 'crates/rs_alloc/src/heap.rs', 'crates/rs_alloc/src/page.rs']
+
+  # ---------------------------------------------------------------------
+  # `debug_assert!(false, ...)` compiles OUT in release, so the caller falls
+  # through instead of stopping: a segment that failed to unlink would
+  # then be freed while still listed.
+  # ---------------------------------------------------------------------
+  - id: debug-assert-false-as-error-path
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      `debug_assert!(false, ..)` used as an error path vanishes in release
+      and the code FALLS THROUGH, e.g. into a dangling list. Return a value the caller must handle, or abort explicitly.
+    # `^\s*` anchors to real code, not to prose in a doc comment.
+    pattern-regex: '^\s*debug_assert!\s*\(\s*false\s*,'
+    paths:
+      include: ['crates/rs_alloc/src/**']

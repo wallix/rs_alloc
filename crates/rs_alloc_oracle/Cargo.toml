@@ -1,0 +1,23 @@
+[package]
+name = "rs_alloc-oracle"
+description = "Upstream mimalloc linked beside rs_alloc (up_mi_* symbols) and the differential harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Dev harness only.
+publish = false
+
+# Built and run on Linux only (see build.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+rs_alloc = { path = "../rs_alloc" }
+rs_alloc-ffi = { path = "../rs_alloc_ffi" }
+
+[features]
+# rs_alloc `secure` against upstream built with MI_SECURE=4.
+secure = ["rs_alloc/secure", "rs_alloc-ffi/secure"]
+
+[lints]
+workspace = true

@@ -1,0 +1,129 @@
+[package]
+name = "rs_alloc"
+description = "Allocator core of rs_alloc, a port of mimalloc 2.4.5 to Rust: segments, free-list-sharded pages, lock-free cross-thread frees, first-class heaps and arenas."
+documentation = "https://docs.rs/rs_alloc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+# The crate's only dependency outside Windows and Unix system bindings, and it
+# is compiled ONLY for targets that lack a 64-bit atomic (32-bit RISC-V and
+# Xtensa: ESP32-C3/C6/S3 class parts), so the x86-64, aarch64, wasm32 and
+# Windows builds stay free of it.
+#
+# Why a shim here and NARROWING everywhere else: the crate's other 64-bit
+# atomics are BITMAPS, whose word width is a free choice, and those are `u32`
+# — no dependency, still lock-free. These two are different:
+# `options::{get,set}` are `i64` in the public API, and `DeferredFreeFun`'s heartbeat is a `u64` in the C ABI shared with
+# mimalloc's `mi_deferred_free_fun`. Narrowing either breaks a contract, and
+# hand-rolling a 64-bit atomic out of two 32-bit halves inside an allocator is
+# exactly the kind of thing that produces a subtle bug.
+#
+# `optional`, and enabled by `std` rather than by the target alone. The use site
+# is gated `all(not(target_has_atomic = "64"), feature = "std")` -- a `no_std`
+# build uses `options::split64` instead -- so a firmware does not fetch and
+# compile a crate it would discard at link time. Zero bytes on the device
+# either way, but an unused crate still shows up in an SBOM, a `cargo audit`
+# and every dependency count a firmware reviewer looks at.
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+portable-atomic = { version = "1", default-features = false, features = ["fallback"], optional = true }
+
+[features]
+# `std` is DEFAULT and additive. A feature is right here precisely because it
+# IS additive: if any consumer in a graph needs `std`, enabling it for all of them
+# is harmless. Turning it OFF is what a firmware does, and it selects the
+# single-heap profile: no `thread_local!`, no environment, no `process::abort`
+# (see `lib.rs`).
+default = ["std"]
+# Pulls `portable-atomic` ONLY where it is actually reachable: a target without
+# 64-bit atomics that also has `std`. On every other target the dependency is
+# not in the graph at all -- the `dep:` reference resolves against a
+# target-gated declaration, so it simply does not apply where the target section
+# does not match.
+std = ["dep:portable-atomic"]
+# Upstream's `MI_DEBUG=2` in a release build (a debug build is at 2 already,
+# `types::MI_DEBUG`): block padding with its canary and overflow check,
+# encoded free lists, the double-free check, the 0xD0/0xDF debug fill, the
+# validation of page and segment metadata (our `dmi`) and the check for
+# foreign pointers on free.
+debug_checks = []
+# Feature-gated rdtsc path profiler. OFF = byte-identical build.
+profile = []
+# Hardened build (our `smi`). Deliberately NOT default — see the cost below.
+#
+# Upstream's `MI_SECURE=4` (`types::MI_SECURE`). Always on with this feature:
+# free-list links encoded with per-page keys and refused when they decode
+# outside their page, the double-free check, an 8-byte padding at the end of
+# every block whose canary a free checks (so `mi_usable_size` is the size
+# asked for and `mi_expand` fails), randomized free-list extension and guard
+# pages around the segment metadata. Guarded objects are the `guarded`
+# feature, not this one.
+#
+# Cost: a flat number of instructions per allocation and free-list walk,
+# 8-25% per op on the cheapest ops and about 1-2% whole-program. Opt-in,
+# because that is enough to forfeit parity with a default mimalloc build.
+secure = []
+# Upstream's `MI_GUARDED` in a release build (a debug build has it already,
+# `types::MI_GUARDED`): one allocation in `guarded_sample_rate` (default
+# 4000 in release, 0 in a debug build) whose size is within `guarded_min` and
+# `guarded_max` gets a block that ends in a protected OS page, the object
+# placed against it. The sampling countdown is on the malloc fast path. No
+# effect on targets that cannot protect a page (fixed region, wasm).
+guarded = []
+# Upstream's `MI_STAT` in a release build (a debug build is at 2, as upstream
+# with `MI_DEBUG`): `stats` is `MI_STAT=1`, the allocation and page
+# statistics; `stats_detailed` is `MI_STAT=2`, which adds the per-bin and
+# requested-size counts. See `stats::MI_STAT`.
+stats = []
+stats_detailed = ["stats"]
+# Opens `rs_alloc::testing`, the internals the integration tests reach. Not a
+# public interface: only the dev-dependency below enables it.
+__testing = []
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_System_Environment",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_Security_Cryptography",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+
+# Only the loom models (`--cfg loom`) use it, and its `generator` dependency
+# does not build for every target the tests run on (i686).
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
+[dev-dependencies]
+# The crate itself, with `__testing`, so that `tests/` can reach internals the
+# library keeps `pub(crate)`. `default-features = false` leaves the feature
+# set the test command chose alone.
+rs_alloc = { path = ".", default-features = false, features = ["__testing"] }
+# The documented invariants get PROPERTIES, not just examples. Kept
+# dev-only and vet-exempted at safe-to-run — it can never reach a published
+# artifact.
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
+
+# On the main thread, which the test harness keeps for itself.
+[[test]]
+name = "collect_reclaim"
+harness = false
+
+[[test]]
+name = "main_thread_done"
+harness = false

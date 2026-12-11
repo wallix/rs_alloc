@@ -1,0 +1,3 @@
+# Upstream test cases that fail against rs_alloc: `program case  # reason`.
+# tests/upstream.rs fails on a listed case that passes, so remove its line
+# in the change that fixes it. The list only shrinks.
