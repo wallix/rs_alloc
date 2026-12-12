@@ -1,0 +1,51 @@
+name: CI
+
+# Every check is a task of Taskfile.yml, run in the pinned image of
+# .devcontainer/Dockerfile; quality.yml holds the pull-request list. This
+# workflow adds the triggers and the two gates too slow for a pull request.
+# A release tag does not match: release.yml gates it on the same quality.yml
+# and runs the Kani proofs.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly: `task audit` re-checks the RustSec feed even when nothing is
+  # being merged, and the Kani proofs and the instruction counts run.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+# Least-privilege token: nothing in this workflow writes to the repo.
+permissions:
+  contents: read
+
+# Actions are SHA-pinned: a moved tag must not change what CI runs.
+# checkout 11d5960a = v4.2.2 · upload-artifact ea165f8d = v4.6.2.
+jobs:
+  quality:
+    uses: ./.github/workflows/quality.yml
+
+  # The proofs must keep proving. Kani is slow, and its harnesses cover
+  # arithmetic that changes rarely, so it does not block a pull request.
+  proofs:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/proofs.yml
+
+  # The README quotes instruction-count ratios against mimalloc, jemalloc and
+  # glibc; re-running the script that produces them keeps the figures
+  # current. Scheduled, because callgrind is slow; the table is
+  # uploaded so a release is cut against a measured number.
+  icount:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/task
+        with:
+          tasks: bench:icount
+      - name: Publish the table
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: icount-${{ github.sha }}
+          path: icount.txt

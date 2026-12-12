@@ -1,0 +1,43 @@
+[package]
+name = "rs_alloc-api"
+description = "Safe Rust API of rs_alloc, a port of mimalloc v3.7.2 to Rust: GlobalAlloc, first-class Heap and the Allocator trait, with no unsafe required of callers."
+documentation = "https://docs.rs/rs_alloc-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+# A published crate needs a VERSION alongside the path: the path is what the
+# workspace builds against, the version is what crates.io resolves.
+rs_alloc = { path = "../rs_alloc", version = "0.1.0", default-features = false }
+
+[features]
+# Mirrors the core's. Default-on; a firmware takes `default-features = false`
+# and gets the single-heap no_std profile. This crate's own source is
+# `no_std`; only the dependency's default features select `std`.
+default = ["std"]
+std = ["rs_alloc/std"]
+debug_checks = ["rs_alloc/debug_checks"]
+profile = ["rs_alloc/profile"]
+secure = ["rs_alloc/secure"]
+guarded = ["rs_alloc/guarded"]
+stats = ["rs_alloc/stats"]
+stats_detailed = ["rs_alloc/stats_detailed"]
+# `core::alloc::Allocator` for `RsAlloc` and `Heap`. The trait is stable
+# from Rust 1.100, which is above this crate's `rust-version`, so it is opt-in:
+# without the feature the crate builds on its declared minimum, and with it an
+# older compiler stops at `use of unstable library feature 'allocator_api'`.
+# It becomes unconditional when the minimum reaches 1.100.
+allocator-api = []
+
+[package.metadata.docs.rs]
+features = ["allocator-api"]
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+rs_alloc
+Copyright (c) 2026 WALLIX
+
+rs_alloc is a port of mimalloc v3.7.2 to Rust. It is distributed under the
+MIT License (see LICENSE) and carries the following notices, also under the
+MIT License.
+
+mimalloc
+  Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen
+  https://github.com/microsoft/mimalloc
+  The design, data structures, algorithms, option names, the mi_* C ABI and
+  the declarations of include/rs_mimalloc.h follow mimalloc v3.7.2; source
+  comments cite the upstream files they port.
+
+rusty_alloc
+  Copyright (c) 2026 remade-with-rust
+
+Development-only third-party code, not part of any published crate:
+
+  oracle/mimalloc-v3       Microsoft mimalloc v3.7.2 (git submodule), MIT. The
+                           differential oracle the tests compare against.
+  corpus/mimalloc-bench    daanx/mimalloc-bench (git submodule), MIT. The
+                           benchmark corpus.
+
+Both live outside every published package directory and are excluded from
+`cargo package` output. See their own LICENSE files for terms.

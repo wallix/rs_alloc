@@ -1,0 +1,59 @@
+name: Run tasks in the toolchain image
+description: Build the pinned image of .devcontainer/Dockerfile and run `task <tasks>` in it.
+
+# Every Linux check runs through this: the workflows name tasks, Taskfile.yml
+# says what they do, and the image holds `task`, the toolchains and the tools.
+#
+# --user is the runner's uid, so the checkout and everything written under
+# target/ stays readable by later steps and by the cache action. HOME=/tmp
+# gives that uid a writable home. CARGO_HOME moves the registry out of the
+# image's read-only cargo home and under target/, where it is cached. --init
+# gives the container a PID 1 that reaps orphans; without it `task` is PID 1
+# and the processes the tests spawn pile up as zombies.
+
+inputs:
+  tasks:
+    description: The tasks and task variables, as given to `task`.
+    required: true
+  target:
+    description: The Dockerfile stage (`dev`, or `proofs` for Kani).
+    default: dev
+  docker-args:
+    description: Extra `docker run` arguments.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Build the toolchain image
+      uses: ./.github/actions/build-image
+      with:
+        target: ${{ inputs.target }}
+
+    - name: Cache the cargo registry
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          target/.cargo-home/registry
+          target/.cargo-home/git
+        key: cargo-home-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.lock') }}
+        restore-keys: cargo-home-
+
+    # $TASKS and $DOCKER_ARGS are split on purpose: they are argument lists.
+    # CARGO_REGISTRY_TOKEN reaches the container only where the job sets it.
+    - name: task ${{ inputs.tasks }}
+      shell: bash
+      env:
+        IMAGE: rs-alloc-${{ inputs.target }}
+        TASKS: ${{ inputs.tasks }}
+        DOCKER_ARGS: ${{ inputs.docker-args }}
+      run: |
+        docker run --rm --init $DOCKER_ARGS \
+          --user "$(id -u):$(id -g)" \
+          -e HOME=/tmp \
+          -e CARGO_HOME=/work/target/.cargo-home \
+          -e CARGO_TERM_COLOR=always \
+          -e CARGO_REGISTRY_TOKEN \
+          -v "$PWD":/work -w /work \
+          "$IMAGE" \
+          task $TASKS

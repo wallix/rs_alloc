@@ -1,0 +1,27 @@
+# Differential divergences rs_alloc vs upstream mimalloc v3.7.2 (tests/differential.rs).
+# `[tag] key  # reason`. No tag: expected in every configuration, and the
+# PR-sized single-threaded run must still produce it (else remove the line).
+# [secure]: only with the `secure` feature (upstream built with MI_SECURE=4).
+# [soak]: rare; only larger runs (nightly) reach it, so its absence is not
+# checked.
+# [addr]: follows from block addresses, which two allocators in one process
+# do not share; its absence is not checked and no change removes it.
+# The lines without [addr] are open divergences from upstream: the list only
+# shrinks.
+
+
+[soak] malloc/errno/toobig  # a size above PTRDIFF_MAX fails on both sides after a forced collect; upstream's can leave EINVAL from an advisory madvise the kernel refuses, where rs_alloc sets ENOMEM
+[soak] new_nothrow/errno/toobig  # a size above PTRDIFF_MAX fails on both sides after a forced collect; upstream's can leave EINVAL from an advisory madvise the kernel refuses, where rs_alloc sets ENOMEM
+[soak] realloc_null/errno/toobig  # a size above PTRDIFF_MAX fails on both sides after a forced collect; upstream's can leave EINVAL from an advisory madvise the kernel refuses, where rs_alloc sets ENOMEM
+[soak] zalloc/errno/toobig  # a size above PTRDIFF_MAX fails on both sides after a forced collect; upstream's can leave EINVAL from an advisory madvise the kernel refuses, where rs_alloc sets ENOMEM
+[soak] realloc_aligned/aligned  # realloc_aligned with alignment <= 8 on a block that is not so aligned: upstream reallocs in place and keeps the misaligned pointer; rs_alloc realigns
+[soak] strndup/usable  # different size classes for the strndup result
+[soak] calloc_aligned/errno/a0  # invalid alignment: rs_alloc sets errno EINVAL, upstream returns NULL leaving errno untouched
+[soak] posix_memalign/errno/a>16M/toobig  # posix_memalign of an unservable size with alignment > 16 MiB: upstream also sets errno, rs_alloc does not
+
+
+[addr] */usable/overalloc  # an aligned request that is not naturally aligned gets the first aligned position of an over-allocated block; what is left after it depends on the block's address (where a page's blocks start depends on the page's address)
+[addr] */in_place/overalloc  # realloc stays in place while the new size fits the usable size of such a block
+[addr] */null/overalloc  # mi_expand succeeds while the new size fits the usable size of such a block
+[addr] */value/overalloc/start  # mi_check_owned refuses a pointer that is not word-aligned; an aligned_at block is one until a realloc moves it, which follows from its usable size
+[addr] */value/interior/overalloc  # mi_check_owned refuses a pointer that is not word-aligned; an aligned_at block is one until a realloc moves it, which follows from its usable size

@@ -1,0 +1,29 @@
+[package]
+name = "rs_alloc-ffi"
+description = "mimalloc v3.7.2 C ABI (mi_*) of rs_alloc, a port of mimalloc to Rust (cdylib + staticlib)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Not published: the C ABI ships as a built cdylib/staticlib, and publishing a
+# crate whose whole purpose is a native artifact adds a maintenance surface we
+# are not ready to commit to.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+rs_alloc = { path = "../rs_alloc" }
+
+[features]
+debug_checks = ["rs_alloc/debug_checks"]
+secure = ["rs_alloc/secure"]
+guarded = ["rs_alloc/guarded"]
+stats = ["rs_alloc/stats"]
+stats_detailed = ["rs_alloc/stats_detailed"]
+
+[lints]
+workspace = true

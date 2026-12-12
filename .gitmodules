@@ -1,0 +1,6 @@
+[submodule "corpus/mimalloc-bench"]
+	path = corpus/mimalloc-bench
+	url = https://github.com/daanx/mimalloc-bench
+[submodule "oracle/mimalloc-v3"]
+	path = oracle/mimalloc-v3
+	url = https://github.com/microsoft/mimalloc

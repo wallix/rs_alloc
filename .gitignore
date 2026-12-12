@@ -1,0 +1,21 @@
+/target
+# The fuzz crate is a STANDALONE workspace, so the root-only `/target` rule
+# above does not reach its build directory.
+/fuzz/target/
+/oracle/out/
+*.rstrace
+bench/wasm-speed/*.wasm
+.DS_Store
+/benchmark-*.txt
+/.claude/
+
+# Standalone bench crates (their own workspaces) build next to themselves.
+bench/*/target/
+# The no-unwind probe is a standalone crate too.
+tools/*/target/
+tools/*/target-*/
+
+# task-rs fingerprint state, and what `task sbom` / `task bench:icount` write.
+/.task/
+/sbom/
+/icount.txt

@@ -1,0 +1,115 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rs_alloc",
+    "crates/rs_alloc_api",
+    "crates/rs_alloc_ffi",
+    "crates/rs_alloc_override",
+    "crates/rs_alloc_bench",
+    "crates/rs_alloc_wasm",
+    "crates/rs_alloc_upstream_tests",
+    "crates/rs_alloc_oracle",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# MSRV: let-chains need 1.88. Without this an older toolchain fails with a
+# syntax error instead of a version message.
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/wallix/rs_alloc"
+authors = ["WALLIX"]
+keywords = ["allocator", "malloc", "mimalloc", "memory", "no-std"]
+categories = ["memory-management", "no-std", "development-tools"]
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+# `rs_alloc_single_threaded` is the opt-in of the `no_std` build (see
+# `crates/rs_alloc/src/lib.rs`). A --cfg rather than a cargo feature: features
+# are additive and unify across the dependency graph, and this one is an
+# assertion about the DELIVERABLE that no dependency may make for it.
+# `rs_alloc_v3_fixed` gives the v3 core a fixed region's geometry on a
+# hosted target, for tests (`docs/v3-migration.md`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(kani)", "cfg(rs_alloc_single_threaded)", "cfg(rs_alloc_v3_fixed)"] }
+
+# Lint policy. `pedantic` and `nursery` are ENABLED at workspace level and
+# the build is clean under them, because every group member we do not enforce
+# is listed below WITH ITS REASON: the ones we decline are a deliberate,
+# readable list rather than an unexamined `#![allow(clippy::pedantic)]`.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+# --- Declined: DOCUMENTATION STYLE ------------------------------------------
+# This crate's docs deliberately read as prose explaining a mechanism (why a
+# brick exists, what a measurement showed). These lints police house style in
+# a way that fights that, and none of them can catch a defect.
+doc_markdown = "allow"                  # 63x: backticks around identifiers in prose
+too_long_first_doc_paragraph = "allow"  # 26x: our first paragraphs state a mechanism
+missing_errors_doc = "allow"            # 26x: errors are documented in prose, not a section
+missing_panics_doc = "allow"            # 13x
+missing_safety_doc = "allow"            # covered far more strictly by undocumented_unsafe_blocks
+
+# --- Declined: API SHAPE ----------------------------------------------------
+must_use_candidate = "allow"            # 58x: `#[must_use]` is applied where IGNORING the
+                                        # value is a BUG (a use after free), not everywhere
+                                        # a value is returned - blanket use dilutes that signal
+module_name_repetitions = "allow"       # 37x: `page::PageQueue` etc. mirror upstream mimalloc's
+                                        # names on purpose; this is a port
+missing_const_for_fn = "allow"          # 23x: const-ness is an API promise; adding it wholesale
+                                        # freezes internals we still reshape per measurement
+
+# --- Declined: NUMERIC CASTS — bounded by construction ----------------------
+# Every cast in the SHIPPED library code narrows a value bounded by a compile-time
+# constant (ARENA_SLICE_SHIFT, MAX_ARENAS) or an already
+# sign-clamped option (`get(..).max(0)`). NONE narrows an untrusted length,
+# which is the failure this lint family exists to catch, and the geometry
+# bounds are additionally enforced by const asserts in `arena.rs`.
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_ptr_alignment = "allow"            # allocator metadata IS the alignment authority
+
+# --- Declined: STYLE PREFERENCES --------------------------------------------
+option_if_let_else = "allow"            # nursery; `if let/else` reads better in unsafe blocks
+redundant_closure_for_method_calls = "allow"
+single_match_else = "allow"
+explicit_iter_loop = "allow"
+use_self = "allow"
+many_single_char_names = "allow"        # `p`, `b`, `q` are the allocator's own vocabulary
+too_many_lines = "allow"                # the arena/page state machines are cohesive
+semicolon_if_nothing_returned = "allow"
+iter_with_drain = "allow"
+borrow_as_ptr = "allow"                 # `&raw` is used where it matters; this fires on tests
+inline_always = "allow"                 # `#[inline(always)]` here is measured, not decorative
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = true            # symbols for profiling; strip at distribution, not here
+
+[profile.bench-dist]    # distribution-shaped profile for A/B honesty checks
+inherits = "release"
+debug = false
+
+# Cargo's own lints (Cargo 1.100, the pinned toolchain). `unused_dependencies`
+# is named here so the choice is on the page, and the choice is WARN, which is
+# also Cargo's default.
+#
+# `deny` is wrong for this workspace. The lint reads one build's
+# configuration, and this crate's dependencies are chosen by configuration:
+# under miri the OS layer is the mock backend, so `libc` is unused in that
+# build and only that build, and `cargo miri test -p rs_alloc` would stop at
+# "unused dependency `libc`" before compiling a line. A lint that cannot see
+# `cfg` cannot be an error here.
+#
+# An older Cargo does not know this table and says `unused manifest key
+# lints.cargo` for each member when it builds THIS workspace, which the `msrv`
+# job does on 1.88: a warning there. It says nothing when the published
+# crates are somebody's dependency.
+[workspace.lints.cargo]
+unused_dependencies = "warn"

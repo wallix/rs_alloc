@@ -1,0 +1,25 @@
+[package]
+name = "rs_alloc-bench"
+description = "Native bench harness: allocation-trace record and checked replay, timing kernels, good_size oracle check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Not published: dev harness (benchmarks, trace record and replay).
+publish = false
+
+[[bin]]
+name = "rsbench"
+path = "src/main.rs"
+
+[dependencies]
+rs_alloc = { path = "../rs_alloc" }
+
+[dev-dependencies]
+rs_alloc-api = { path = "../rs_alloc_api" }
+libloading = "0.8"
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+# Dependency freshness with a human in the loop. Updates arrive as PRs
+# that must pass the full gate (deny + audit + vet + Miri + fuzz
+# smoke) and be reviewed — never auto-merged. The surface is tiny by design,
+# so the weekly cadence is not noisy.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "security"]
+    commit-message:
+      prefix: "rust"
+
+  # The fuzz crate is a separate workspace (nightly + libFuzzer), so it needs
+  # its own entry or its dependencies silently never update.
+  - package-ecosystem: cargo
+    directory: "/fuzz"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    labels: ["dependencies", "fuzz"]
+    commit-message:
+      prefix: "fuzz"
+
+  # Pinned action SHAs are only safe if something tells us when they
+  # move; without this, "pinned" becomes "permanently stale".
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "ci"
+
+  # The dev image's base digest (.devcontainer/Dockerfile). The versions the
+  # Dockerfile pins as ARGs (toolchains, cargo tools, task) are bumped by hand;
+  # `task versions:check` holds the copies together.
+  - package-ecosystem: docker
+    directory: "/.devcontainer"
+    schedule:
+      interval: monthly
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "ci"

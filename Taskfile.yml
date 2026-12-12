@@ -1,0 +1,824 @@
+# Taskfile for rs_alloc: the single source of truth for every check
+# (WALLIX task-rs; installed in the dev image, see .devcontainer/Dockerfile).
+# The GitHub workflows run these tasks and nothing else, in the same image
+# (.github/actions/task).
+#
+#   task            # list the tasks
+#   task gates      # the pre-merge gates
+#   task ci         # everything a pull request must pass
+#
+# A task with `sources` is skipped while they are unchanged since its last
+# green run (`task --force <name>` runs it anyway, `task --status <name>` says
+# why). Tests carry no `sources`: a second run of a concurrency test is
+# evidence the first was not. Neither do checks whose answer depends on the
+# day (advisories).
+#
+# A task that sets RUSTFLAGS builds into its own target/cfg/<name>, so
+# switching between configurations rebuilds neither.
+version: '3'
+templater: jinja
+
+vars:
+  # The dated nightly Miri, cargo-fuzz and TSAN run on. The image installs this
+  # one (RUST_NIGHTLY); on a host with rustup, `task miri NIGHTLY=nightly`.
+  NIGHTLY: '{{ NIGHTLY | default("nightly-2026-12-01", true) }}'
+  # `rust-version` of Cargo.toml, as a toolchain name.
+  MSRV: '1.88.0'
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  # --- Aggregates -----------------------------------------------------------
+
+  gates:
+    desc: 'Pre-merge gates: fmt, clippy, tests, upstream and oracle tests, the 32-bit geometry, unsafe census, no-unwind scan'
+    cmds:
+      - task: fmt:check
+      - task: lint:clippy
+      - task: test:workspace
+      - task: test:secure
+      - task: test:upstream
+      - task: test:oracle
+      - task: test:32bit
+      - task: unsafe:census
+      - task: no-unwind
+
+  ci:
+    desc: 'CI: everything a pull request must pass (the union of the quality.yml jobs)'
+    cmds:
+      - task: versions:check
+      - task: fmt:check
+      - task: lint
+      - task: test
+      - task: static
+      - task: supply-chain
+      - task: wasm
+      - task: embedded
+      - task: cross
+      - task: oracle:check
+      - task: test:v3
+      - task: preload
+      - task: fuzz:smoke
+      - task: miri:all
+
+  ci:native:
+    desc: 'CI: the Windows and macOS runners (fmt, lint, test; the Linux-only tests skip themselves)'
+    cmds:
+      - task: fmt:check
+      - task: lint
+      - task: test
+
+  versions:check:
+    desc: 'CI: fail if a pinned toolchain or tool version disagrees with its source of truth'
+    cmds:
+      - bash tools/check-versions.sh
+
+  # --- Format and lint ------------------------------------------------------
+
+  fmt:
+    desc: Format all sources
+    cmds:
+      - cargo fmt --all
+
+  fmt:check:
+    desc: Check that all sources are formatted
+    sources: &rust-sources
+      - crates/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+    cmds:
+      - cargo fmt --all --check
+
+  lint:
+    desc: 'Clippy with all features, a check with none, and clippy with each feature alone'
+    cmds:
+      - task: lint:clippy
+      - task: lint:check
+      - task: lint:features
+
+  lint:clippy:
+    desc: Clippy on the workspace, all targets, all features, warnings are errors
+    deps: [oracle:submodule]
+    sources: *rust-sources
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  lint:check:
+    desc: cargo check of the workspace with default features
+    deps: [oracle:submodule]
+    sources: *rust-sources
+    cmds:
+      - cargo check --workspace --all-targets --locked
+
+  # `--all-features` and the default are the only two points the tasks above
+  # build, and a feature that only compiles beside another rots unseen.
+  lint:features:
+    desc: Clippy on rs_alloc with each optional feature alone
+    sources: *rust-sources
+    cmds:
+      - for: [secure, debug_checks, guarded]
+        cmd: cargo clippy -p rs_alloc --all-targets --features {{ ITEM }} --locked -- -D warnings
+
+  # --- Tests ----------------------------------------------------------------
+
+  test:
+    desc: 'Every test of a pull request that runs on this host (upstream and oracle tests are Linux-only)'
+    cmds:
+      - task: test:workspace
+      - task: test:secure
+      - task: test:release
+      - task: test:upstream
+      - task: test:oracle
+
+  test:workspace:
+    desc: The workspace tests, debug profile, all features
+    deps: [oracle:submodule]
+    cmds:
+      - cargo test --workspace --all-features --locked {{ CLI_ARGS }}
+
+  # With all features on, another feature can mask a missing `secure` check.
+  test:secure:
+    desc: rs_alloc with `secure` alone
+    cmds:
+      - cargo test -p rs_alloc --features secure --locked {{ CLI_ARGS }}
+
+  # A debug build is not the program anyone ships: some races only show at
+  # release speed, and the optimiser deletes allocations a debug test observes.
+  test:release:
+    desc: 'Release profile: rs_alloc-api with the Allocator suite, and the thread-exit abandonment of teardown_reclaim'
+    cmds:
+      - cargo test --release --locked -p rs_alloc-api --features allocator-api
+      - cargo test --release --locked -p rs_alloc --test teardown_reclaim
+
+  test:upstream:
+    desc: "Release profile: upstream mimalloc's test programs and the strict test-api ports (Linux)"
+    platforms: [linux]
+    deps: [oracle:submodule]
+    cmds:
+      - cargo test --release --locked -p rs_alloc-upstream-tests -p rs_alloc-ffi {{ CLI_ARGS }}
+      # `MI_DEBUG=2`: padding, encoded free lists and the debug fill.
+      - cargo test --release --locked -p rs_alloc-upstream-tests --features debug_checks {{ CLI_ARGS }}
+      # `MI_GUARDED`, release and debug, sampled as upstream's guarded CI does.
+      - MIMALLOC_GUARDED_SAMPLE_RATE=100 cargo test --release --locked -p rs_alloc-upstream-tests --features guarded {{ CLI_ARGS }}
+      - MIMALLOC_GUARDED_SAMPLE_RATE=100 cargo test --release --locked -p rs_alloc-upstream-tests --features guarded,debug_checks {{ CLI_ARGS }}
+
+  test:oracle:
+    desc: 'Release profile: differential against upstream mimalloc in one process, default and secure (Linux)'
+    platforms: [linux]
+    deps: [oracle:submodule]
+    cmds:
+      - cargo test --release --locked -p rs_alloc-oracle
+      - cargo test --release --locked -p rs_alloc-oracle --features secure
+
+  # A 32-bit target has upstream's second geometry (32 KiB slices, four-word
+  # minimal alignment), which changes arithmetic most of
+  # the suite depends on, so it is a full test run. i686 musl links with no
+  # 32-bit C toolchain. The test binaries run natively where the kernel has
+  # IA-32 emulation (CI's runners do); elsewhere register qemu-i386 with
+  # binfmt_misc, which also covers the tests that re-execute themselves.
+  test:32bit:
+    desc: 'rs_alloc on i686 (the 32-bit geometry): tests (default and secure) and clippy'
+    platforms: [linux]
+    env:
+      CARGO_TARGET_DIR: target/cfg/i686
+    cmds:
+      - cargo test -p rs_alloc --locked --target i686-unknown-linux-musl
+      - cargo test -p rs_alloc --locked --target i686-unknown-linux-musl --features secure
+      - cargo clippy -p rs_alloc --all-targets --locked --target i686-unknown-linux-musl -- -D warnings
+
+  # On musl, std registers TLS destructors through a pthread key. If the
+  # allocator creates its key first, teardown runs before a thread-local Heap
+  # drops. glibc never exercises this order.
+  test:musl:
+    desc: 'musl: a Heap dropped by TLS destructors'
+    platforms: [linux]
+    cmds:
+      - cargo test --locked -p rs_alloc-api --test thread_teardown_tls --target x86_64-unknown-linux-musl
+
+  # The v3 core's own suite (docs/v3-migration.md), in its own target
+  # directory.
+  test:v3:
+    desc: 'The v3 core: clippy, unit tests (x86-64 and i686, with and without secure; x86-64 guarded, alone and with secure), the secure mitigations, the guard pages of guarded objects, the fixed-region geometry (test:v3:fixed), the wasm self-test (wasm:selftest), the differentials against upstream v3 (one thread, many, the statistics), upstream''s stress tests, frees racing a heap delete, a fork with live threads, the loom models, the page lookups against upstream'
+    platforms: [linux]
+    deps: [oracle:submodule]
+    env:
+      CARGO_TARGET_DIR: target/cfg/v3
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - cargo test --locked -p rs_alloc --lib
+      - cargo test --locked -p rs_alloc --features secure --lib
+      - cargo test --locked -p rs_alloc --features secure --test secure
+      - cargo test --locked -p rs_alloc --features guarded --lib
+      - cargo test --locked -p rs_alloc --features secure,guarded --lib
+      - cargo test --locked -p rs_alloc --features guarded --test guarded
+      - CARGO_TARGET_DIR=target/cfg/v3-i686 cargo test --locked -p rs_alloc --lib --target i686-unknown-linux-musl
+      - CARGO_TARGET_DIR=target/cfg/v3-i686 cargo test --locked -p rs_alloc --lib --features secure --target i686-unknown-linux-musl
+      - task: test:v3:fixed
+      - task: wasm:selftest
+      - cargo test --release --locked -p rs_alloc-oracle --test core_bitmap
+      - cargo test --release --locked -p rs_alloc-oracle --test core_alloc --test core_mt --test core_stats
+      - cargo test --release --locked -p rs_alloc --test stress_mt test_stress
+      - cargo test --release --locked -p rs_alloc --test heap_delete_race
+      - cargo test --locked -p rs_alloc --test fork
+      - task: test:loom
+      - bash bench/v3-lookup-asm.sh
+      - bash bench/v3-lookup-asm.sh --secure
+
+  # A fixed region cannot run tests, so `--cfg rs_alloc_v3_fixed` gives the v3
+  # core its geometry on the host (`geometry.rs`, `FIXED_GEOMETRY`): 8 KiB
+  # slices, small arenas, page-map frees. MIMALLOC_ARENA_RESERVE=128k cuts
+  # every arena to the few slices a region of RAM affords.
+  test:v3:fixed:
+    desc: 'The v3 core on the fixed-region geometry (--cfg rs_alloc_v3_fixed): clippy, unit tests and the stress test (x86-64 and i686), with small arenas; the riscv32 no_std build and its clippy'
+    platforms: [linux]
+    env:
+      RUSTFLAGS: --cfg rs_alloc_v3_fixed
+      CARGO_TARGET_DIR: target/cfg/v3-fixed
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - cargo test --locked -p rs_alloc --lib
+      - cargo test --locked -p rs_alloc --lib --features secure
+      - MIMALLOC_ARENA_RESERVE=128k cargo test --locked -p rs_alloc --lib
+      - cargo test --release --locked -p rs_alloc --test stress_mt test_stress
+      - MIMALLOC_ARENA_RESERVE=128k cargo test --release --locked -p rs_alloc --test stress_mt test_stress
+      - CARGO_TARGET_DIR=target/cfg/v3-fixed-i686 cargo test --locked -p rs_alloc --lib --target i686-unknown-linux-musl
+      - CARGO_TARGET_DIR=target/cfg/v3-fixed-i686 cargo test --locked -p rs_alloc --lib --features secure --target i686-unknown-linux-musl
+      - CARGO_TARGET_DIR=target/cfg/v3-fixed-i686 MIMALLOC_ARENA_RESERVE=128k cargo test --release --locked -p rs_alloc --test stress_mt test_stress --target i686-unknown-linux-musl
+      - RUSTFLAGS="--cfg rs_alloc_single_threaded" CARGO_TARGET_DIR=target/cfg/v3-no-std cargo build --locked -p rs_alloc --no-default-features --target riscv32imac-unknown-none-elf
+      - RUSTFLAGS="--cfg rs_alloc_single_threaded" CARGO_TARGET_DIR=target/cfg/v3-no-std cargo clippy --locked -p rs_alloc --no-default-features --target riscv32imac-unknown-none-elf -- -D warnings
+
+  # Ordinary runs skip the cross-thread free models under `#![cfg(loom)]`.
+  test:loom:
+    desc: 'The loom models of the chunked bitmap, the page ownership protocol and the arena claims'
+    env:
+      RUSTFLAGS: --cfg loom
+      CARGO_TARGET_DIR: target/cfg/loom
+    cmds:
+      - cargo test --locked -p rs_alloc --test loom_bitmap --release
+      - cargo test --locked -p rs_alloc --test loom_abandon --release
+      - cargo test --locked -p rs_alloc --test loom_arena --release
+
+  check:windows:
+    desc: cargo check of the workspace for x86_64-pc-windows-msvc
+    sources: *rust-sources
+    cmds:
+      - cargo check --workspace --locked --target x86_64-pc-windows-msvc
+
+  # `cargo +<msrv>`, because rust-toolchain.toml would otherwise choose the
+  # compiler. `allocator-api` is left out: it is the one part above the floor.
+  msrv:
+    desc: 'The published crates build on the declared minimum Rust: hosted, wasm32 and bare metal'
+    cmds:
+      - cargo +{{ MSRV }} check --locked -p rs_alloc -p rs_alloc-api
+      - cargo +{{ MSRV }} check --locked -p rs_alloc --target wasm32-unknown-unknown
+      - RUSTFLAGS="--cfg rs_alloc_single_threaded" cargo +{{ MSRV }} check --locked -p rs_alloc-api --no-default-features --target riscv32imac-unknown-none-elf
+
+  cross:
+    desc: 'The other targets and compilers: Windows check, musl, loom, minimum Rust'
+    cmds:
+      - task: check:windows
+      - task: test:musl
+      - task: test:loom
+      - task: msrv
+
+  # --- Embedded: no_std, the 32-bit geometry, bare-metal targets -------------
+
+  embedded:
+    desc: 'The embedded surface: the 32-bit geometry, no_std, bare-metal builds'
+    cmds:
+      - task: test:32bit
+      - task: embedded:no-std
+      - task: embedded:bare-metal
+
+  # The no_std build refuses to compile without `rs_alloc_single_threaded`: its
+  # soundness rests on there being exactly one thread. The last command
+  # asserts the refusal, so the gate cannot go missing quietly. The fixed
+  # backend's tests run on the fixed geometry (`--cfg rs_alloc_v3_fixed`),
+  # which its sizing tests need.
+  embedded:no-std:
+    desc: 'no_std: clippy, the fixed backend''s tests (the reentrancy detector, the region sizing against the v3 core), and proof that the single-thread gate fires'
+    env:
+      CARGO_TARGET_DIR: target/cfg/no-std
+    cmds:
+      - RUSTFLAGS="--cfg rs_alloc_single_threaded" cargo clippy -p rs_alloc --no-default-features --locked -- -D warnings
+      - RUSTFLAGS="--cfg rs_alloc_single_threaded --cfg rs_alloc_v3_fixed" CARGO_TARGET_DIR=target/cfg/no-std-fixed cargo test -p rs_alloc --locked --lib prim::fixed
+      - |
+        if cargo check -p rs_alloc --no-default-features --locked \
+             --target riscv32imac-unknown-none-elf 2>/dev/null; then
+          echo "no_std built WITHOUT --cfg rs_alloc_single_threaded; the gate is gone" >&2
+          exit 1
+        fi
+        echo "gate fires: no_std refuses to build without the opt-in"
+
+  # rs_alloc-api is what a firmware depends on, with and without the
+  # Allocator impls.
+  embedded:bare-metal:
+    desc: 'no_std builds for riscv32imac and riscv32imafc, and rs_alloc-api'
+    env:
+      CARGO_TARGET_DIR: target/cfg/bare-metal
+      RUSTFLAGS: --cfg rs_alloc_single_threaded
+    cmds:
+      - for: [riscv32imac-unknown-none-elf, riscv32imafc-unknown-none-elf]
+        cmd: cargo build -p rs_alloc --locked --no-default-features --target {{ ITEM }}
+      - cargo build -p rs_alloc-api --locked --no-default-features --target riscv32imac-unknown-none-elf
+      - cargo build -p rs_alloc-api --locked --no-default-features --features allocator-api --target riscv32imac-unknown-none-elf
+
+  # --- Static analysis and ratchets -----------------------------------------
+
+  static:
+    desc: 'Static analysis: semgrep rules and their self-test, unsafe census, no handwritten asm, gate self-test, no-unwind scan'
+    cmds:
+      - task: semgrep
+      - task: semgrep:selftest
+      - task: unsafe:census
+      - task: no-asm
+      - task: gate:selftest
+      - task: no-unwind
+
+  # One TLS implementation, in Rust: the LD_PRELOAD build gets initial-exec
+  # TLS from compiler flags (build:preload), not from assembly.
+  no-asm:
+    desc: 'No asm!, global_asm!, naked function or assembly file in rs_alloc and rs_alloc_api'
+    sources:
+      - crates/rs_alloc/**/*
+      - crates/rs_alloc_api/**/*
+      - tools/no-asm.sh
+    cmds:
+      - bash tools/no-asm.sh
+
+  # Rules for defect shapes specific to this allocator.
+  semgrep:
+    desc: The repository's own semgrep rules (tools/semgrep-rules.yml)
+    sources:
+      - crates/**/*
+      - tools/semgrep-rules.yml
+    cmds:
+      - semgrep --config tools/semgrep-rules.yml --error --quiet --metrics=off
+
+  semgrep:selftest:
+    desc: Prove the semgrep rules still fire on the shapes they exist to catch
+    sources:
+      - tools/semgrep-rules.yml
+      - tools/semgrep-selftest.sh
+    cmds:
+      - bash tools/semgrep-selftest.sh
+
+  # Growth is allowed but deliberate: described in UNSAFE.md and re-baselined
+  # in the same commit. Two ratchets: the line total, and the production
+  # sites per (file, form) of tools/unsafe-forms.py.
+  unsafe:census:
+    desc: 'The unsafe census against its baselines: line total (tools/unsafe-baseline.txt), production sites per file and form (tools/unsafe-forms-baseline.txt)'
+    sources:
+      - crates/**/*.rs
+      - tools/unsafe-census.sh
+      - tools/unsafe-baseline.txt
+      - tools/unsafe-forms.py
+      - tools/unsafe-forms-baseline.txt
+    env:
+      LC_ALL: C.UTF-8
+    cmds:
+      - bash tools/unsafe-census.sh
+
+  unsafe:census:update:
+    desc: Rewrite both unsafe baselines (a deliberate act, in the commit that moves the count)
+    env:
+      LC_ALL: C.UTF-8
+    cmds:
+      - bash tools/unsafe-census.sh --update
+
+  # Reintroduces each defect a load-bearing test guards and requires the
+  # suite to go red.
+  gate:selftest:
+    desc: Prove the load-bearing tests fail under the defect they guard
+    cmds:
+      - bash tools/gate-selftest.sh
+
+  # `Allocator`'s contract: no method may unwind. The scan links the twelve
+  # methods into one object and holds the reachable panic sites to a baseline
+  # that may only go down.
+  no-unwind:
+    desc: Panic sites reachable from an Allocator method, against their baseline
+    sources:
+      - crates/**/*
+      - Cargo.lock
+      - rust-toolchain.toml
+      - tools/no-unwind-scan.sh
+      - tools/no-unwind-baseline.txt
+      - tools/unwind-probe/**/*
+      - exclude: tools/unwind-probe/target*/**
+    cmds:
+      - bash tools/no-unwind-scan.sh
+
+  # --- Supply chain ---------------------------------------------------------
+
+  supply-chain:
+    desc: 'Supply chain: cargo-deny policy, RustSec advisories, cargo-vet certifications'
+    cmds:
+      - task: deny
+      - task: audit
+      - task: vet
+
+  deny:
+    desc: cargo deny check (licenses, bans, sources, advisories)
+    cmds:
+      - cargo deny check
+
+  audit:
+    desc: cargo audit against the RustSec database, warnings are errors
+    cmds:
+      - cargo audit --deny warnings
+
+  # Every shipping dependency carries an audit certification. The remaining
+  # exemptions are dev-only, so this fails when one becomes a runtime dependency.
+  vet:
+    desc: cargo vet --locked
+    sources:
+      - Cargo.lock
+      - supply-chain/**/*
+    cmds:
+      - cargo vet --locked
+
+  # --- wasm -----------------------------------------------------------------
+
+  wasm:
+    desc: 'wasm32: check the core, run the self-test in node, hold the size ratchet'
+    cmds:
+      - task: wasm:check
+      - task: wasm:selftest
+      - task: wasm:size
+
+  wasm:check:
+    desc: cargo check of rs_alloc for wasm32-unknown-unknown
+    sources: *rust-sources
+    cmds:
+      - cargo check -p rs_alloc --locked --target wasm32-unknown-unknown
+
+  wasm:build:
+    desc: Build the wasm self-test module (release)
+    sources: *rust-sources
+    generates:
+      - target/wasm32-unknown-unknown/release/rs_alloc_wasm.wasm
+    cmds:
+      - cargo build -p rs_alloc-wasm --locked --target wasm32-unknown-unknown --release
+
+  # `cargo test` cannot run wasm32-unknown-unknown, so the self-test is
+  # instantiated in a real VM.
+  wasm:selftest:
+    desc: Run the wasm self-test inside node's WebAssembly VM
+    deps: [wasm:build]
+    cmds:
+      - node bench/wasm-selftest.mjs target/wasm32-unknown-unknown/release/rs_alloc_wasm.wasm
+
+  wasm:size:
+    desc: The gzipped wasm size against its baseline (tools/wasm-size-baseline.txt)
+    cmds:
+      - bash tools/wasm-size.sh {{ CLI_ARGS }}
+
+  # --- The C mimalloc oracle ------------------------------------------------
+
+  # rs_alloc-upstream-tests and rs_alloc-oracle compile upstream's sources
+  # from this submodule on Linux. corpus/mimalloc-bench is not needed.
+  oracle:submodule:
+    desc: Check out oracle/mimalloc-v3 at its pinned commit
+    platforms: [linux]
+    run: once
+    # The check is in the command: task-rs 4.14 reads `status:` and does not
+    # act on it. Nothing to do when git says the checkout is at the pin.
+    #
+    # In a linked worktree mounted into a container, the submodule's gitdir
+    # link is relative to the side that wrote it (host or container, which
+    # see the checkout at different paths) and unreadable from the other.
+    # There, sources that are present count, and the side that checked them
+    # out is the one to update them.
+    cmds:
+      - silent: true
+        cmd: |
+          for m in oracle/mimalloc-v3; do
+            if git submodule status "$m" 2>/dev/null | grep -q '^ '; then
+              continue
+            fi
+            if test -f "$m/CMakeLists.txt" &&
+               ! git -C "$m" rev-parse --git-dir >/dev/null 2>&1; then
+              echo "$m: sources present, git state unreadable here; left as is"
+              continue
+            fi
+            git submodule update --init "$m"
+          done
+
+  oracle:build:
+    desc: Build the three C mimalloc v3 arms with CMake (oracle/out/<os>/{mi,dmi,smi})
+    platforms: [linux, darwin]
+    setup: [oracle:submodule]
+    sources:
+      - oracle/build.sh
+      - oracle/mimalloc-v3/CMakeLists.txt
+      - oracle/mimalloc-v3/cmake/**/*
+      - oracle/mimalloc-v3/include/**/*
+      - oracle/mimalloc-v3/src/**/*
+    generates:
+      - oracle/out/*/mi/libmimalloc.so
+      - oracle/out/*/dmi/libmimalloc-debug.so
+      - oracle/out/*/smi/libmimalloc-secure.so
+    cmds:
+      - bash oracle/build.sh
+
+  oracle:check:
+    desc: The oracle arms build and the release arm's library is there
+    platforms: [linux]
+    deps: [oracle:build]
+    cmds:
+      - test -e "oracle/out/$(uname -s | tr '[:upper:]' '[:lower:]')/mi/libmimalloc.so"
+
+  # --- Miri (dated nightly) -------------------------------------------------
+
+  # cargo-nextest runs each test in a Miri process of its own, one per CPU:
+  # under `cargo miri test` a binary's tests share one interpreter and run
+  # one after the other (`miri` takes 37 min under Stacked Borrows and 41
+  # under Tree Borrows that way, `miri:api` 10 and 12). Doctests are not
+  # nextest's: they run after. `rss_churn` and `stress_mt` run apart, a
+  # few minutes each at their `cfg(miri)` sizes. CI runs them side by
+  # side. CLI_ARGS go to both commands (`-- --features secure`).
+  miri:
+    desc: 'Miri over rs_alloc (mock prim backend), one process per test, without the two long tests (about 6 min on 48 CPUs)'
+    cmds:
+      - cargo +{{ NIGHTLY }} miri nextest run -p rs_alloc {{ CLI_ARGS }} -E 'not (binary(=rss_churn) | binary(=stress_mt))'
+      - cargo +{{ NIGHTLY }} miri test -p rs_alloc --doc {{ CLI_ARGS }}
+
+  miri:rss-churn:
+    desc: 'Miri: tests/rss_churn (about 4 min)'
+    cmds:
+      - cargo +{{ NIGHTLY }} miri test -p rs_alloc --test rss_churn
+
+  miri:stress-mt:
+    desc: 'Miri: tests/stress_mt (about 6 min)'
+    cmds:
+      - cargo +{{ NIGHTLY }} miri test -p rs_alloc --test stress_mt
+
+  # Named targets, not the whole crate: natural_align and reentrancy are
+  # native-speed tests of the core's arithmetic.
+  miri:api:
+    desc: 'Miri: rs_alloc-api, the Allocator conformance suite, with the leak check, one process per test (about 4 min on 48 CPUs)'
+    cmds:
+      - cargo +{{ NIGHTLY }} miri nextest run -p rs_alloc-api --features allocator-api --lib --test allocator_conformance --test api_miri {{ CLI_ARGS }}
+
+  miri:all:
+    desc: 'Every Miri task, one after the other (about 22 min on 48 CPUs)'
+    cmds:
+      - task: miri
+      - task: miri:api
+      - task: miri:stress-mt
+      - task: miri:rss-churn
+
+  # --- Fuzzing (dated nightly, fuzz/ is a workspace of its own) -------------
+
+  fuzz:list:
+    desc: List the fuzz targets
+    cmds:
+      - cargo +{{ NIGHTLY }} fuzz list
+
+  fuzz:smoke:
+    desc: 'The PR fuzz gate: alloc_ops and xthread build and survive SECONDS (default 60) each'
+    vars:
+      SECONDS: '{{ SECONDS | default("60", true) }}'
+    cmds:
+      - for: [alloc_ops, xthread]
+        cmd: cargo +{{ NIGHTLY }} fuzz run {{ ITEM }} -- -max_total_time={{ SECONDS }}
+
+  # `corruption` aims at the free-list link check, which only `secure`
+  # compiles in.
+  fuzz:run:
+    desc: 'Fuzz one target on its corpus: task fuzz:run TARGET=alloc_ops|xthread|corruption [MINUTES=30]'
+    requires:
+      vars: [TARGET]
+    vars:
+      MINUTES: '{{ MINUTES | default("30", true) }}'
+    cmds:
+      - cargo +{{ NIGHTLY }} fuzz run {{ TARGET }} {% if TARGET == "corruption" %}--features secure{% endif %} -- -max_total_time={{ MINUTES | int * 60 }} -print_final_stats=1
+
+  # --- Nightly: gates that do not fit a pull request ------------------------
+
+  nightly:
+    desc: 'The nightly gates: TSAN stress, differential soak, main-override.cpp'
+    cmds:
+      - task: nightly:tsan
+      - task: nightly:soak
+      - task: nightly:override-cpp
+
+  # Upstream's TSAN profile (8 threads, scale 25, 400 iterations). The
+  # allocator and std are instrumented (-Zbuild-std), and so is the C program
+  # (the build scripts pass CFLAGS to the compiler).
+  nightly:tsan:
+    desc: "Upstream's test-stress, the aligned-retire stress and the v3 core's stress under ThreadSanitizer"
+    platforms: [linux]
+    deps: [oracle:submodule]
+    env:
+      RUSTFLAGS: -Zsanitizer=thread
+      CFLAGS: -fsanitize=thread
+      TSAN_OPTIONS: halt_on_error=1
+      RS_STRESS_ARGS: 8 25 400
+      CARGO_TARGET_DIR: target/cfg/tsan
+      # `cargo test` builds the test harness to unwind whatever the profile
+      # says, and -Zbuild-std then refuses release's `panic = "abort"`
+      # ("panic_abort does not have the panic strategy abort").
+      CARGO_PROFILE_RELEASE_PANIC: unwind
+    cmds:
+      - cargo +{{ NIGHTLY }} test -Zbuild-std --target x86_64-unknown-linux-gnu --release -p rs_alloc-upstream-tests --test upstream test_stress -- --exact
+      - cargo +{{ NIGHTLY }} test -Zbuild-std --target x86_64-unknown-linux-gnu --release -p rs_alloc --test aligned_retire_xthread
+      - RUSTFLAGS="-Zsanitizer=thread" CARGO_TARGET_DIR=target/cfg/tsan-v3 cargo +{{ NIGHTLY }} test -Zbuild-std --target x86_64-unknown-linux-gnu --release -p rs_alloc --test stress_mt test_stress
+
+  nightly:soak:
+    desc: 'The differential against upstream mimalloc at soak size, default and secure'
+    platforms: [linux]
+    deps: [oracle:submodule]
+    env:
+      RS_DIFF_SEEDS: '256'
+      RS_DIFF_OPS: '40000'
+      RS_DIFF_MT_ROUNDS: '16'
+    cmds:
+      - cargo test --release --locked -p rs_alloc-oracle --test differential --test differential_mt
+      - cargo test --release --locked -p rs_alloc-oracle --features secure --test differential --test differential_mt
+
+  nightly:override-cpp:
+    desc: "Upstream's main-override.cpp under LD_PRELOAD (about 6.5 GiB of RSS)"
+    platforms: [linux]
+    deps: [oracle:submodule]
+    cmds:
+      - cargo test --release --locked -p rs_alloc-override --test upstream_override -- --ignored main_override_cpp
+
+  # --- Proofs ---------------------------------------------------------------
+
+  # Needs the image's `proofs` stage, the one that holds Kani.
+  kani:
+    desc: The Kani proofs of rs_alloc (the image's `proofs` stage)
+    cmds:
+      # Stubbing: the free-list codec proofs stub the keyed MAC.
+      - cargo kani -p rs_alloc -Z stubbing
+
+  # --- The LD_PRELOAD artifact (x86-64 glibc) --------------------------------
+
+  # Stable rustc compiles a cdylib's TLS general-dynamic: a __tls_get_addr
+  # call in malloc and another in free, +38 instructions per pair. The
+  # pinned nightly's initial-exec model gives upstream's
+  # `mov GOT(%rip),%r; mov %fs:(%r),...`. The flags stay local to this
+  # build: with `--target` they reach the target crates (rs_alloc, where
+  # the TLS access is compiled), not build scripts. The .so
+  # then has DF_STATIC_TLS: load it at startup (LD_PRELOAD, DT_NEEDED); a
+  # late dlopen takes build:override's general-dynamic one.
+  # The release (release.yml) ships crates and SBOMs, not this .so.
+  build:preload:
+    desc: 'The LD_PRELOAD shim with initial-exec TLS (pinned nightly), packaged as target/preload-ie/dist/librs_alloc_override.so'
+    platforms: [linux]
+    sources: *rust-sources
+    generates:
+      - target/preload-ie/dist/librs_alloc_override.so
+    env:
+      RUSTFLAGS: -Ztls-model=initial-exec -Zrelax-elf-relocations=yes
+    cmds:
+      - cargo +{{ NIGHTLY }} build --locked --release -p rs_alloc-override --target x86_64-unknown-linux-gnu --target-dir target/preload-ie
+      - mkdir -p target/preload-ie/dist
+      - cp target/preload-ie/x86_64-unknown-linux-gnu/release/librs_alloc_override.so target/preload-ie/dist/
+      - cd target/preload-ie/dist && sha256sum librs_alloc_override.so | tee SHA256SUMS.txt
+
+  preload:
+    desc: 'The packaged LD_PRELOAD .so: its TLS model, its native preload tests, and local-exec in a Rust consumer'
+    cmds:
+      - task: tls:preload
+      - task: test:preload
+      - task: tls:global-alloc
+
+  # On the exact packaged file. The second command proves the check refuses
+  # the general-dynamic build it exists to keep out.
+  tls:preload:
+    desc: 'The packaged .so: malloc and free read the heap slot with initial-exec TLS, no __tls_get_addr or TLS accessor call'
+    platforms: [linux]
+    deps: [build:preload, build:override]
+    cmds:
+      - python3 tools/tls-hotpath.py --model ie target/preload-ie/dist/librs_alloc_override.so malloc free mi_malloc mi_free
+      - |
+        if out=$(python3 tools/tls-hotpath.py --model ie target/release/librs_alloc_override.so malloc free 2>&1); then
+          echo "tls-hotpath accepted the general-dynamic build" >&2
+          exit 1
+        fi
+        printf '%s\n' "$out" | grep -q 'calls __tls_get_addr'
+        echo "tls-hotpath refuses the general-dynamic build"
+
+  # Built by the pinned stable rustc: the executable's link relaxes the
+  # rlib's TLS to local-exec, which the preload flags must not have changed.
+  tls:global-alloc:
+    desc: 'A stable-built #[global_allocator] consumer (bench/rust-globalalloc) keeps local-exec TLS in __rust_alloc and __rust_dealloc'
+    platforms: [linux]
+    env:
+      CARGO_TARGET_DIR: target/rust-globalalloc
+    cmds:
+      - cargo build --release --locked --manifest-path bench/rust-globalalloc/Cargo.toml
+      - for: [maps, trees, threads, overaligned, vec_global, vec_direct, vec_heap]
+        cmd: python3 tools/tls-hotpath.py --model le target/rust-globalalloc/release/{{ ITEM }} __rust_alloc __rust_dealloc
+
+  # The same file again: a C program and upstream's test-stress preloaded
+  # (through malloc and through mi_*), then the override's own tests with
+  # RS_OVERRIDE_SO pointing at it (the exports, main-override.c).
+  test:preload:
+    desc: 'The packaged .so preloaded: the C smoke test (cross-thread free, thread exit, fork, aligned, realloc), test-stress, the override tests'
+    platforms: [linux]
+    deps: [build:preload, oracle:submodule]
+    env:
+      SO: '{{ ROOT_DIR }}/target/preload-ie/dist/librs_alloc_override.so'
+      T: target/preload-ie/test
+    cmds:
+      - mkdir -p $T
+      - gcc -O2 -Wall -Wextra -Werror -pthread -o $T/preload-smoke crates/rs_alloc_override/tests/c/preload-smoke.c -ldl
+      - timeout 300 env LD_PRELOAD="$SO" $T/preload-smoke
+      - gcc -O2 -DNDEBUG -DUSE_STD_MALLOC -pthread -Ioracle/mimalloc-v3/include -o $T/test-stress-std oracle/mimalloc-v3/test/test-stress.c
+      - timeout 600 env LD_PRELOAD="$SO" $T/test-stress-std
+      - gcc -O2 -pthread -Ioracle/mimalloc-v3/include -o $T/test-stress-mi oracle/mimalloc-v3/test/test-stress.c "$SO" -Wl,-rpath,"$(dirname "$SO")"
+      - timeout 600 env LD_PRELOAD="$SO" $T/test-stress-mi
+      - RS_OVERRIDE_SO="$SO" cargo test --release --locked -p rs_alloc-override
+
+  # --- Benchmarks -----------------------------------------------------------
+
+  build:override:
+    desc: Build the LD_PRELOAD shim (target/release/librs_alloc_override.so)
+    sources: *rust-sources
+    generates:
+      - target/release/librs_alloc_override.so
+    cmds:
+      - cargo build --release --locked -p rs_alloc-override
+
+  bench:harness:
+    desc: 'The rs_alloc-bench harness: task bench:harness -- malloc-small rs 1000000 42'
+    cmds:
+      - cargo run --release --locked -p rs_alloc-bench -- {{ CLI_ARGS }}
+
+  bench:opscan:
+    desc: 'Instructions per operation under callgrind: rs_alloc, mimalloc, glibc (bench/opscan.sh)'
+    platforms: [linux]
+    deps: [oracle:build, build:override]
+    cmds:
+      - RS_OVERRIDE_LIB="$PWD/target/release/librs_alloc_override.so" bash bench/opscan.sh {{ CLI_ARGS }}
+
+  # What produces the README's ratios against mimalloc, jemalloc and glibc.
+  # Scheduled, because callgrind is slow; the table is kept as icount.txt.
+  bench:icount:
+    desc: 'Instructions retired on real programs, all arms (bench/icount-arms.sh), into icount.txt'
+    platforms: [linux]
+    deps: [oracle:build, build:override]
+    cmds:
+      - |
+        set -o pipefail
+        RS_OVERRIDE_LIB="$PWD/target/release/librs_alloc_override.so" \
+          bash bench/icount-arms.sh {{ CLI_ARGS }} 2>&1 | tee icount.txt
+
+  bench:rss:
+    desc: 'Peak RSS with a null arm (bench/rss.sh)'
+    platforms: [linux]
+    deps: [oracle:build, build:override]
+    cmds:
+      - RS_OVERRIDE_LIB="$PWD/target/release/librs_alloc_override.so" bash bench/rss.sh {{ CLI_ARGS }}
+
+  bench:wallclock:
+    desc: 'Pinned CPU-time comparison (bench/wallclock.sh)'
+    platforms: [linux]
+    deps: [oracle:build, build:override]
+    cmds:
+      - RS_OVERRIDE_LIB="$PWD/target/release/librs_alloc_override.so" bash bench/wallclock.sh {{ CLI_ARGS }}
+
+  # --- Release --------------------------------------------------------------
+
+  # One CycloneDX document per published crate, from the committed Cargo.lock,
+  # with checksums generated beside them so they cannot drift.
+  sbom:
+    desc: 'Generate the release SBOMs and their checksums into sbom/'
+    cmds:
+      - mkdir -p sbom
+      - cargo cyclonedx --manifest-path crates/rs_alloc/Cargo.toml --format json --all-features --spec-version 1.5
+      - cargo cyclonedx --manifest-path crates/rs_alloc_api/Cargo.toml --format json --all-features --spec-version 1.5
+      - mv crates/rs_alloc/rs_alloc.cdx.json crates/rs_alloc_api/rs_alloc-api.cdx.json sbom/
+      - cd sbom && sha256sum *.cdx.json > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+  # The core first: rs_alloc-api depends on it at the version being published,
+  # and `cargo publish` returns once the index serves it. The publish-age
+  # cooldown of .cargo/config.toml is for other people's releases, not for
+  # the one this task is making. A version already on crates.io is skipped, so
+  # a release that failed half-way can be run again.
+  publish:
+    desc: 'Publish rs_alloc, then rs_alloc-api, to crates.io (needs CARGO_REGISTRY_TOKEN)'
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
+    cmds:
+      - for: [rs_alloc, rs_alloc-api]
+        cmd: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "{{ ITEM }}") | .version')
+          if curl -fsS -o /dev/null -A "{{ ITEM }} release (cargo publish)" \
+               "https://crates.io/api/v1/crates/{{ ITEM }}/$version"; then
+            echo "{{ ITEM }} $version is already on crates.io"
+          else
+            cargo publish --locked -p {{ ITEM }}
+          fi

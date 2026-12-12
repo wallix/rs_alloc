@@ -1,0 +1,41 @@
+name: Nightly
+
+# Gates that do not fit a pull request: upstream test-stress under
+# ThreadSanitizer, the differential against upstream mimalloc at soak size
+# (both configurations), and upstream's main-override.cpp under LD_PRELOAD.
+# Each is a task of Taskfile.yml, run in the pinned image; `task nightly` is
+# the three in sequence.
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions are SHA-pinned like ci.yml: checkout 11d5960a = v4.2.2.
+jobs:
+  nightly:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ThreadSanitizer re-executes itself with ASLR off when the address
+          # space layout does not suit it, which Docker's default seccomp
+          # profile refuses.
+          - task: nightly:tsan
+            timeout: 90
+            docker-args: --security-opt seccomp=unconfined
+          - task: nightly:soak
+            timeout: 240
+          - task: nightly:override-cpp
+            timeout: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/task
+        with:
+          tasks: ${{ matrix.task }}
+          docker-args: ${{ matrix.docker-args }}

@@ -1,0 +1,24 @@
+# Upstream test cases that fail against rs_alloc: `[tag] program case  # reason`.
+# A `[debug_checks]` or `[guarded]` line holds only with that feature, a
+# `[!guarded]` line only without it.
+# tests/upstream.rs fails on a listed case that passes, so remove its line
+# in the change that fixes it. The list only shrinks.
+
+test-api thread-done-no-reinit  # after `mi_thread_done` the v3 core re-initialises the thread on the next allocation: the done thread's unavailable theap and its allocation from the main heap without a theap (`_mi_detached_malloc`) are not ported
+[debug_checks] [!guarded] test-api-fill uninit-malloc-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-malloc-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-malloc_small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-realloc-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-realloc-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-mallocn-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-mallocn-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-reallocn-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-reallocn-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-malloc_aligned-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-malloc_aligned-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-realloc_aligned-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill uninit-realloc_aligned-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill fill-freed-small  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill fill-freed-large  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill fill-preserve  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it
+[debug_checks] [!guarded] test-api-fill fill-preserve-xthread  # the v3 core has no debug fill (`MI_DEBUG_UNINIT`, `MI_DEBUG_FREED`); under MI_GUARDED the program does not read it

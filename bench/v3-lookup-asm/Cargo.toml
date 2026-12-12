@@ -1,0 +1,27 @@
+[package]
+name = "v3-lookup-asm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+rs_alloc = { path = "../../crates/rs_alloc" }
+rs_alloc-api = { path = "../../crates/rs_alloc_api", optional = true }
+
+[features]
+global = ["dep:rs_alloc-api"]
+zeroed = []
+grow = []
+secure = ["rs_alloc/secure"]
+guarded = ["rs_alloc/guarded"]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+panic = "abort"

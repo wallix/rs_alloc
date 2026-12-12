@@ -1,0 +1,23 @@
+[package]
+name = "speedprobe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rs_alloc-api = { path = "../../crates/rs_alloc_api", optional = true }
+rs_alloc = { path = "../../crates/rs_alloc", optional = true }
+
+[features]
+rs = ["dep:rs_alloc-api", "dep:rs_alloc"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]

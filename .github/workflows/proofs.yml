@@ -1,0 +1,22 @@
+name: Proofs
+
+# Reusable: the Kani proofs (`task kani`), in the `proofs` stage of the image.
+# Called by ci.yml on its schedule and by release.yml as a release gate, so
+# no release ships with a proof an unrelated change has broken.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  kani:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/task
+        with:
+          target: proofs
+          tasks: kani
